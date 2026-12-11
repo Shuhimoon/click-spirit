@@ -74,12 +74,20 @@ class _StepEditorDialogState extends State<StepEditorDialog> {
   late String _onNotFound;
   String? _templateB64;
   String? _error;
+
+  /// False when the engine's backend cannot take screenshots, so image steps
+  /// could never run. Null until the backend name is known.
+  bool? _canCapture;
+
+  /// What the time limit becomes when the user picks "wait" and left it 0.
+  static const _defaultWaitMs = 10000;
   String? _matchText;
   bool _busy = false;
 
   @override
   void initState() {
     super.initState();
+    _checkCapture();
     final step = widget.initial;
     final target = step?.target;
     _x = TextEditingController(text: '${step?.x ?? 0}');
@@ -111,6 +119,30 @@ class _StepEditorDialogState extends State<StepEditorDialog> {
     if (mode == 'skip') mode = '';
     if (mode != '' && mode != 'wait' && mode != 'stop') mode = '';
     _onNotFound = mode;
+  }
+
+  Future<void> _checkCapture() async {
+    final engine = widget.engine;
+    if (engine == null) return;
+    try {
+      final name = await engine.backendName();
+      final ok = backendCanCapture(name);
+      AppLog.d(_tag, 'backend $name can capture: $ok');
+      if (!ok) AppLog.i(_tag, '這個平台（$name）不能截圖，找圖步驟停用');
+      if (mounted) setState(() => _canCapture = ok);
+    } catch (e) {
+      AppLog.w(_tag, 'backend name unknown; leaving image steps on', e);
+    }
+  }
+
+  void _setNotFound(String value) {
+    setState(() {
+      _onNotFound = value;
+      if (value == 'wait' && (int.tryParse(_timeout.text.trim()) ?? 0) == 0) {
+        _timeout.text = '$_defaultWaitMs';
+        AppLog.d(_tag, 'wait chosen; time limit set to $_defaultWaitMs ms');
+      }
+    });
   }
 
   @override
@@ -378,6 +410,11 @@ class _StepEditorDialogState extends State<StepEditorDialog> {
         setState(() => _error = '逾時、輪詢與搜尋範圍必須是大於等於 0 的整數');
         return;
       }
+      if (_onNotFound == 'wait' && timeout == 0) {
+        AppLog.w(_tag, 'wait step with no time limit refused');
+        setState(() => _error = '找不到時「等待」需要上限：逾時要大於 0 毫秒，例如 $_defaultWaitMs');
+        return;
+      }
       if (offsetX == null || offsetY == null) {
         setState(() => _error = '偏移必須是整數');
         return;
@@ -448,14 +485,28 @@ class _StepEditorDialogState extends State<StepEditorDialog> {
                     children: [
                       SegmentedButton<String>(
                         showSelectedIcon: false,
-                        segments: const [
-                          ButtonSegment(value: 'point', label: Text('定點')),
-                          ButtonSegment(value: 'circle', label: Text('圓形')),
-                          ButtonSegment(value: 'image', label: Text('找圖')),
+                        segments: [
+                          const ButtonSegment(value: 'point', label: Text('定點')),
+                          const ButtonSegment(value: 'circle', label: Text('圓形')),
+                          ButtonSegment(
+                            value: 'image',
+                            label: const Text('找圖'),
+                            enabled: _canCapture != false || _kind == 'image',
+                          ),
                         ],
                         selected: {_kind},
                         onSelectionChanged: (next) => setState(() => _kind = next.first),
                       ),
+                      if (_canCapture == false)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Text(
+                            _kind == 'image'
+                                ? '這台電腦不能截圖，這個找圖步驟執行時會失敗（目前只有 Linux X11 與 Android 能找圖）'
+                                : '這台電腦不能截圖，所以不能用找圖（目前只有 Linux X11 與 Android 能找圖）',
+                            style: TextStyle(color: ClickSpiritColors.secondary(context)),
+                          ),
+                        ),
                       const SizedBox(height: 14),
                       if (_kind == 'point') ..._pointFields(),
                       if (_kind == 'circle') ..._circleFields(),
@@ -674,7 +725,7 @@ class _StepEditorDialogState extends State<StepEditorDialog> {
           DropdownMenuItem(value: 'wait', child: Text('等待')),
           DropdownMenuItem(value: 'stop', child: Text('停止')),
         ],
-        onChanged: (value) => setState(() => _onNotFound = value ?? ''),
+        onChanged: (value) => _setNotFound(value ?? ''),
       ),
       const SizedBox(height: 10),
       GlassTextField(

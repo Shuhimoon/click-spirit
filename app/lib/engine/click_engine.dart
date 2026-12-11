@@ -230,6 +230,11 @@ String matchErrorJson(String message) {
 
 /// Desktop and Android share this surface. An empty string from [validate]
 /// or [start] means success.
+/// Whether the native backend named [backend] can take screenshots, which
+/// image (找圖) steps need. Only Linux X11 and Android can; Windows, macOS
+/// and the Linux uinput backend cannot.
+bool backendCanCapture(String backend) => backend == 'x11' || backend == 'android' || backend == 'fake';
+
 abstract class ClickEngine {
   Future<String> version();
   Future<String> sampleScript();
