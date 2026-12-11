@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../model/script_library.dart';
 import 'glass.dart';
 import 'theme.dart';
+import '../util/app_log.dart';
 
 /// 腳本庫 list: saved scripts with 開啟 / 設為預設 / 刪除. Used inline on wide
 /// layouts and inside [LibraryPage] on phones.
@@ -163,11 +164,19 @@ class _LibraryPageState extends State<LibraryPage> {
   }
 
   Future<void> _reload() async {
-    final list = await widget.library.list();
-    if (mounted) setState(() => _entries = list);
+    try {
+      final list = await widget.library.list();
+      AppLog.d(_tag, '腳本庫有 ${list.length} 個腳本');
+      if (mounted) setState(() => _entries = list);
+    } catch (e, st) {
+      AppLog.e(_tag, '讀取腳本庫失敗', e, st);
+    }
   }
 
+  static const _tag = 'library';
+
   Future<void> _openAndClose(Future<void> Function() open) async {
+    AppLog.i(_tag, '開啟腳本後回到首頁');
     await open();
     if (mounted) Navigator.of(context).pop();
   }
@@ -186,15 +195,18 @@ class _LibraryPageState extends State<LibraryPage> {
               defaultId: _defaultId,
               canOpen: widget.canOpen,
               onSave: () async {
+                AppLog.i(_tag, '存入目前腳本');
                 await widget.onSaveCurrent();
                 await _reload();
               },
               onOpen: (e) => _openAndClose(() => widget.onOpen(e)),
               onSetDefault: (e) async {
+                AppLog.i(_tag, '設為預設：${e.id}');
                 await widget.onSetDefault(e);
                 if (mounted) setState(() => _defaultId = e.id);
               },
               onDelete: (e) async {
+                AppLog.i(_tag, '刪除：${e.id}');
                 await widget.onDelete(e);
                 if (mounted && _defaultId == e.id) setState(() => _defaultId = '');
                 await _reload();

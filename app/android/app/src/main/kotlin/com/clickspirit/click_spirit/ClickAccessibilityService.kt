@@ -20,8 +20,6 @@ import com.clickspirit.mobile.ClickOverlay
 import com.clickspirit.mobile.GestureDispatcher
 import com.clickspirit.mobile.Mobile
 import com.clickspirit.mobile.ScreenCapturer
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -331,6 +329,7 @@ class ClickAccessibilityService : AccessibilityService(), GestureDispatcher, Cli
      */
     fun captureBitmap(done: (Bitmap?, String?) -> Unit) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            Log.w(TAG, "captureBitmap: API ${Build.VERSION.SDK_INT} has no takeScreenshot")
             mainHandler.post { done(null, "截圖需要 Android 11 以上") }
             return
         }
@@ -340,6 +339,7 @@ class ClickAccessibilityService : AccessibilityService(), GestureDispatcher, Cli
             val hidden = hideOwnWindows()
             // Give the window manager a frame to apply the hidden views.
             val delay = max(wait, if (hidden.isEmpty()) 0L else 60L)
+            Log.d(TAG, "captureBitmap: hid ${hidden.size} own windows, shooting in $delay ms")
             mainHandler.postDelayed({
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) shoot(hidden, done)
             }, delay)
@@ -377,11 +377,18 @@ class ClickAccessibilityService : AccessibilityService(), GestureDispatcher, Cli
                         } finally {
                             buffer.close()
                         }
-                        if (bitmap == null) done(null, "無法讀取截圖") else done(bitmap, null)
+                        if (bitmap == null) {
+                            Log.w(TAG, "takeScreenshot: could not copy the hardware buffer")
+                            done(null, "無法讀取截圖")
+                        } else {
+                            Log.i(TAG, "takeScreenshot: ${bitmap.width}x${bitmap.height}")
+                            done(bitmap, null)
+                        }
                     }
 
                     override fun onFailure(errorCode: Int) {
                         restore()
+                        Log.w(TAG, "takeScreenshot failed with code $errorCode")
                         done(null, screenshotError(errorCode))
                     }
                 },
@@ -393,14 +400,6 @@ class ClickAccessibilityService : AccessibilityService(), GestureDispatcher, Cli
         }
     }
 
-    private fun screenshotError(code: Int): String = when (code) {
-        ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS ->
-            "無障礙服務沒有截圖權限：請到系統設定把點擊精靈的無障礙服務關掉再打開"
-        ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT -> "截圖太頻繁，請稍後再試"
-        ERROR_TAKE_SCREENSHOT_SECURE_WINDOW -> "畫面上有受保護的視窗，系統不允許截圖"
-        else -> "截圖失敗（錯誤碼 $code）"
-    }
-
     /**
      * [ScreenCapturer] for the Go runner (image steps). Called on a Go
      * goroutine; blocks until the screenshot is ready.
@@ -409,6 +408,7 @@ class ClickAccessibilityService : AccessibilityService(), GestureDispatcher, Cli
         if (Looper.myLooper() == Looper.getMainLooper()) {
             throw IllegalStateException("captureRGBA called on the main thread")
         }
+        Log.d(TAG, "captureRGBA: screenshot for an image step")
         val latch = CountDownLatch(1)
         val shot = AtomicReference<Bitmap?>(null)
         val error = AtomicReference<String?>(null)
@@ -418,11 +418,17 @@ class ClickAccessibilityService : AccessibilityService(), GestureDispatcher, Cli
             latch.countDown()
         }
         if (!latch.await(CAPTURE_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+            Log.e(TAG, "captureRGBA: no screenshot after $CAPTURE_TIMEOUT_MS ms")
             throw Exception("截圖逾時")
         }
-        val bitmap = shot.get() ?: throw Exception(error.get() ?: "截圖失敗")
+        val bitmap = shot.get() ?: run {
+            Log.w(TAG, "captureRGBA failed: ${error.get()}")
+            throw Exception(error.get() ?: "截圖失敗")
+        }
         try {
-            return frameBytes(bitmap)
+            val frame = frameBytes(bitmap)
+            Log.d(TAG, "captureRGBA: ${frame.size} bytes")
+            return frame
         } finally {
             bitmap.recycle()
         }
@@ -439,14 +445,19 @@ class ClickAccessibilityService : AccessibilityService(), GestureDispatcher, Cli
          * uint32 each), then the RGBA pixels of an ARGB_8888 bitmap.
          */
         fun frameBytes(bitmap: Bitmap): ByteArray {
-            val stride = bitmap.rowBytes
-            val header = Mobile.FrameHeaderSize.toInt()
-            val buf = ByteBuffer.allocate(header + stride * bitmap.height).order(ByteOrder.BIG_ENDIAN)
-            buf.putInt(bitmap.width)
-            buf.putInt(bitmap.height)
-            buf.putInt(stride)
+            check(Mobile.FrameHeaderSize.toInt() == ScreenFrame.HEADER_SIZE) { "frame header size differs from Go" }
+            val buf = ScreenFrame.allocate(bitmap.width, bitmap.height, bitmap.rowBytes)
             bitmap.copyPixelsToBuffer(buf)
             return buf.array()
+        }
+
+        /** Chinese message for a takeScreenshot error code. */
+        fun screenshotError(code: Int): String = when (code) {
+            AccessibilityService.ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS ->
+                "無障礙服務沒有截圖權限：請到系統設定把點擊精靈的無障礙服務關掉再打開"
+            AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT -> "截圖太頻繁，請稍後再試"
+            AccessibilityService.ERROR_TAKE_SCREENSHOT_SECURE_WINDOW -> "畫面上有受保護的視窗，系統不允許截圖"
+            else -> "截圖失敗（錯誤碼 $code）"
         }
 
         @Volatile

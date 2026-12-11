@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -110,14 +111,18 @@ class MainActivity : FlutterActivity() {
                 "start" -> async(result) {
                     val json = call.argument<String>("json") ?: ""
                     if (ClickAccessibilityService.instance == null) {
+                        Log.w(TAG, "start refused: accessibility service is off")
                         NO_SERVICE
                     } else {
                         try {
+                            Log.d(TAG, "start: ${json.length} bytes of script")
                             Mobile.startScript(json)
+                            Log.i(TAG, "script started; moving the app to the back")
                             // The taps are meant for the app underneath: get out of its way.
                             mainHandler.post { moveTaskToBack(true) }
                             ""
                         } catch (e: Exception) {
+                            Log.w(TAG, "start failed", e)
                             e.message ?: e.toString()
                         }
                     }
@@ -234,7 +239,9 @@ class MainActivity : FlutterActivity() {
             // Launch from the system-bound accessibility service: it is exempt
             // from background-activity-start limits.
             if (back != null) service.startActivity(back)
-        } catch (ignored: Throwable) {
+            Log.d(TAG, "bringAppBack: ${if (back != null) "launched" else "no launch intent"}")
+        } catch (t: Throwable) {
+            Log.w(TAG, "bringAppBack failed", t)
         }
     }
 
@@ -247,31 +254,38 @@ class MainActivity : FlutterActivity() {
     private fun captureScreen(path: String, result: MethodChannel.Result) {
         val svc = ClickAccessibilityService.instance
         if (svc == null) {
+            Log.w(TAG, "captureScreen refused: accessibility service is off")
             result.success("請先在設定中啟用點擊精靈的無障礙服務（截圖需要它）")
             return
         }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            Log.w(TAG, "captureScreen refused: API ${Build.VERSION.SDK_INT} < 30")
             result.success("截圖需要 Android 11 以上")
             return
         }
         if (path.isEmpty()) {
+            Log.w(TAG, "captureScreen refused: empty path")
             result.success("沒有截圖路徑")
             return
         }
+        Log.d(TAG, "captureScreen: stepping aside, PNG goes to $path")
         moveTaskToBack(true)
         // Wait for the task switch animation so the shot shows the app below.
         mainHandler.postDelayed({
             svc.captureBitmap { bitmap, err ->
                 bringAppBack(svc)
                 if (bitmap == null) {
+                    Log.w(TAG, "captureScreen failed: $err")
                     result.success(err ?: "截圖失敗")
                 } else {
                     thread(name = "click-spirit-png") {
                         val msg = try {
                             File(path).parentFile?.mkdirs()
                             FileOutputStream(path).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                            Log.i(TAG, "captureScreen saved ${bitmap.width}x${bitmap.height} PNG")
                             ""
                         } catch (t: Throwable) {
+                            Log.e(TAG, "captureScreen could not save the PNG", t)
                             "無法儲存截圖：${t.message ?: t}"
                         } finally {
                             bitmap.recycle()
@@ -460,6 +474,7 @@ class MainActivity : FlutterActivity() {
     private fun asBytes(value: Any?): ByteArray? = value as? ByteArray
 
     companion object {
+        private const val TAG = "ClickSpiritMain"
         private const val REQ_SCREEN = 7301
         private const val NO_SERVICE = "請先在設定中啟用點擊精靈的無障礙服務"
     }

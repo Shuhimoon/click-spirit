@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../engine/click_engine.dart';
 import 'theme.dart';
+import '../util/app_log.dart';
 
 /// One line of the event log, as shown in the log pane and the log sheet.
 String eventLine(EngineEvent ev) => ev.message.isEmpty ? ev.kind : '${ev.kind}  ${ev.message}';
@@ -15,6 +16,7 @@ const TextStyle kLogTextStyle = TextStyle(
 
 /// Event log as a rounded bottom sheet (phones).
 Future<void> showLogSheet(BuildContext context, List<EngineEvent> log) {
+  AppLog.d('log', '開啟事件紀錄：${log.length} 筆');
   return showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,

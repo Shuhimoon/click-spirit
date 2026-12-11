@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"log/slog"
 	"sync"
 )
 
@@ -30,13 +31,31 @@ var errNoCapturer = errors.New("找圖需要截圖：請先啟用點擊精靈的
 var (
 	capMu  sync.Mutex
 	capSrc ScreenCapturer
+
+	// capLogOverride replaces slog.Default in tests.
+	capLogOverride *slog.Logger
 )
+
+// capLog is the logger for screenshot capture. Debug lines are only written
+// when the default logger's level allows them.
+func capLog() *slog.Logger {
+	l := capLogOverride
+	if l == nil {
+		l = slog.Default()
+	}
+	return l.With("component", "mobile/capture")
+}
 
 // SetCapturer installs the platform screenshot source. Nil removes it.
 func SetCapturer(c ScreenCapturer) {
 	capMu.Lock()
 	capSrc = c
 	capMu.Unlock()
+	if c == nil {
+		capLog().Info("screen capturer removed")
+	} else {
+		capLog().Info("screen capturer installed")
+	}
 }
 
 // frameCapturer adapts ScreenCapturer to core.ScreenCapturer.
@@ -46,14 +65,24 @@ func (frameCapturer) Capture() (image.Image, error) {
 	capMu.Lock()
 	c := capSrc
 	capMu.Unlock()
+	log := capLog()
 	if c == nil {
+		log.Warn("capture requested before a capturer was installed")
 		return nil, errNoCapturer
 	}
+	log.Debug("capture requested")
 	raw, err := c.CaptureRGBA()
 	if err != nil {
+		log.Warn("capture failed", "err", err)
 		return nil, err
 	}
-	return decodeFrame(raw)
+	img, err := decodeFrame(raw)
+	if err != nil {
+		log.Warn("capture frame rejected", "bytes", len(raw), "err", err)
+		return nil, err
+	}
+	log.Debug("capture decoded", "width", img.Rect.Dx(), "height", img.Rect.Dy(), "bytes", len(raw))
+	return img, nil
 }
 
 // decodeFrame turns a CaptureRGBA frame into an *image.RGBA.

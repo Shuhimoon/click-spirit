@@ -22,6 +22,7 @@ import 'step_dialog.dart';
 import 'step_list.dart';
 import 'theme.dart';
 import 'video_review_page.dart';
+import '../util/app_log.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({
@@ -78,7 +79,22 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   bool _logOpen = true;
   bool _sawEmergency = false;
   bool? _a11y;
-  String _status = '就緒';
+  String _statusText = '就緒';
+
+  /// The status line. Every change is logged: problems as warnings, the rest
+  /// as info, so the log tells what happened without the screen.
+  String get _status => _statusText;
+  set _status(String value) {
+    if (value == _statusText) return;
+    _statusText = value;
+    if (isProblemStatus(value)) {
+      AppLog.w(_tag, '狀態：$value');
+    } else {
+      AppLog.i(_tag, '狀態：$value');
+    }
+  }
+
+  static const _tag = 'home';
   String _backend = '';
   int _captureGen = 0;
   late final SettingsStore _store = widget.settings ?? FileSettingsStore();
@@ -108,6 +124,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _loadBackend() async {
+    AppLog.d(_tag, '載入後端名稱');
     try {
       final name = await widget.engine.backendName();
       if (!mounted) return;
@@ -116,6 +133,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _loadSettings() async {
+    AppLog.d(_tag, '載入設定');
     final settings = await _store.load();
     var overlay = false;
     var bubble = false;
@@ -144,6 +162,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _setShowClicks(bool on) async {
+    AppLog.d(_tag, '顯示點擊位置 → $on');
     setState(() {
       _showClicks = on;
       if (!on) _lastClick = null;
@@ -153,6 +172,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _setShowBubble(bool on) async {
+    AppLog.d(_tag, '顯示小浮窗 → $on');
     await widget.engine.setBubbleVisible(on);
     await _saveSettings(_settings.copyWith(showBubble: on));
     if (!mounted) return;
@@ -166,24 +186,28 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _refreshLibrary() async {
+    AppLog.d(_tag, '重新讀取腳本庫');
     final list = await _library.list();
     if (!mounted) return;
     setState(() => _entries = list);
   }
 
   Future<String?> _saveToLibrary(Script script, {String? status}) async {
+    AppLog.d(_tag, '存入腳本庫：${script.name}（${script.steps.length} 步）');
     try {
       final id = await _library.save(script);
       await _refreshLibrary();
       if (mounted && status != null) setState(() => _status = status);
       return id;
-    } catch (e) {
+    } catch (e, st) {
+      AppLog.e(_tag, '存入腳本庫失敗', e, st);
       if (mounted) setState(() => _status = '無法存入腳本庫：$e');
       return null;
     }
   }
 
   Future<void> _openFromLibrary(LibraryEntry entry) async {
+    AppLog.d(_tag, '從腳本庫開啟：${entry.id}');
     final script = await _library.load(entry.id);
     if (!mounted) return;
     setState(() {
@@ -197,12 +221,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _setDefault(LibraryEntry entry) async {
+    AppLog.d(_tag, '設為預設腳本：${entry.id}');
     await _saveSettings(_settings.copyWith(defaultScript: entry.id));
     if (!mounted) return;
     setState(() => _status = '預設腳本：${entry.name}（小浮窗的「開始腳本」會執行它）');
   }
 
   Future<void> _deleteFromLibrary(LibraryEntry entry) async {
+    AppLog.d(_tag, '從腳本庫刪除：${entry.id}');
     await _library.delete(entry.id);
     if (_settings.defaultScript == entry.id) await _saveSettings(_settings.copyWith(defaultScript: ''));
     await _refreshLibrary();
@@ -212,6 +238,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   /// Floating bubble buttons (also used by tests through `bubble` events).
   Future<void> _onBubble(String action) async {
+    AppLog.d(_tag, '小浮窗按鈕：$action');
     switch (action) {
       case 'record':
         if (_recording) {
@@ -229,6 +256,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   /// 開始腳本 from the bubble: loads the default script and starts it (with
   /// its start delay).
   Future<void> _runDefault() async {
+    AppLog.d(_tag, '執行預設腳本：${_settings.defaultScript}');
     if (_running || _recording || _screenRecording) return;
     final id = _settings.defaultScript;
     if (id.isEmpty) {
@@ -246,6 +274,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _startVideo() async {
+    AppLog.d(_tag, '開始錄影轉腳本');
     final now = DateTime.now();
     String two(int v) => v.toString().padLeft(2, '0');
     final stamp = '${now.year}${two(now.month)}${two(now.day)}-${two(now.hour)}${two(now.minute)}${two(now.second)}';
@@ -272,6 +301,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _stopVideo() async {
+    AppLog.d(_tag, '停止錄影轉腳本');
     final stoppedAt = DateTime.now();
     final raw = await widget.engine.stopScreenRecording();
     if (!mounted) return;
@@ -324,6 +354,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   void _apply(Script script) {
+    AppLog.d(_tag, '套用腳本：${script.name}（${script.steps.length} 步）');
     _name.text = script.name;
     _repeat.text = '${script.repeat}';
     _defaultInterval.text = '${script.defaultIntervalMs}';
@@ -357,6 +388,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   void _onEvent(EngineEvent ev) {
+    AppLog.d(_tag, '引擎事件：${ev.kind} 迴圈 ${ev.loop} 步驟 ${ev.step} ${ev.message}');
     if (!mounted) return;
     setState(() {
       _log.add(ev);
@@ -437,6 +469,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _refreshA11y() async {
+    AppLog.d(_tag, '讀取無障礙服務狀態');
     if (!widget.enableAccessibility) return;
     try {
       final ok = await widget.engine.accessibilityTrusted();
@@ -464,6 +497,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _open() async {
+    AppLog.d(_tag, '從檔案開啟腳本');
     final initial = await _documentsDir();
     if (!mounted) return;
     final file = await openFile(
@@ -481,13 +515,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         _apply(script);
         _status = '已開啟 ${file.name}';
       });
-    } catch (e) {
+    } catch (e, st) {
+      AppLog.e(_tag, '開啟腳本檔案失敗', e, st);
       if (!mounted) return;
       setState(() => _status = '無法開啟：$e');
     }
   }
 
   Future<void> _save() async {
+    AppLog.d(_tag, '儲存腳本成檔案');
     final script = _current();
     final initial = await _documentsDir();
     if (!mounted) return;
@@ -507,7 +543,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       await out.saveTo(loc.path);
       if (!mounted) return;
       setState(() => _status = '已儲存 ${loc.path}');
-    } catch (e) {
+    } catch (e, st) {
+      AppLog.e(_tag, '儲存腳本檔案失敗', e, st);
       if (!mounted) return;
       setState(() => _status = '無法儲存：$e');
     }
@@ -520,6 +557,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _add() async {
+    AppLog.d(_tag, '新增步驟');
     final step = await showStepEditor(
       context,
       engine: widget.engine,
@@ -531,6 +569,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _edit(int index) async {
+    AppLog.d(_tag, '編輯步驟 ${index + 1}');
     final step = await showStepEditor(
       context,
       initial: _rows[index].step,
@@ -543,6 +582,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   void _delete(int index) {
+    AppLog.d(_tag, '刪除步驟 ${index + 1}');
     setState(() {
       _rows.removeAt(index);
       if (_selected != null) {
@@ -563,10 +603,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   void _duplicate(int index) {
+    AppLog.d(_tag, '複製步驟 ${index + 1}');
     setState(() => _rows.insert(index + 1, StepRow(_rows[index].step.copy())));
   }
 
   void _reorder(int oldIndex, int newIndex) {
+    AppLog.d(_tag, '移動步驟 ${oldIndex + 1} → ${newIndex + 1}');
     setState(() {
       final row = _rows.removeAt(oldIndex);
       _rows.insert(newIndex, row);
@@ -576,6 +618,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _start() async {
+    AppLog.d(_tag, '開始：${_rows.length} 步');
     final script = _current();
     final raw = jsonEncode(script.toJson());
     final invalid = await widget.engine.validate(raw);
@@ -605,6 +648,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _stop() async {
+    AppLog.d(_tag, '停止');
     await widget.engine.stop();
     if (!mounted) return;
     setState(() {
@@ -617,6 +661,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _emergency() async {
+    AppLog.d(_tag, '緊急停止');
     await widget.engine.emergencyStop();
     if (!mounted) return;
     setState(() {
@@ -628,6 +673,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _startRecording() async {
+    AppLog.d(_tag, '開始錄製');
     final raw = await widget.engine.startRecording();
     if (!mounted) return;
     final err = payloadError(raw);
@@ -643,6 +689,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _stopRecording() async {
+    AppLog.d(_tag, '停止錄製');
     final raw = await widget.engine.stopRecording();
     if (!mounted) return;
     final err = payloadError(raw);
@@ -673,7 +720,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       });
       // Every recording becomes a new script in the 腳本庫.
       await _saveToLibrary(_current(), status: '已錄製並存入腳本庫：$name');
-    } catch (e) {
+    } catch (e, st) {
+      AppLog.e(_tag, '錄製結果無法解析', e, st);
       setState(() {
         _recording = false;
         _status = '錄製結果無法解析：$e';
@@ -682,6 +730,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _capture() async {
+    AppLog.d(_tag, '擷取座標');
     final gen = ++_captureGen;
     for (var sec = 3; sec >= 1; sec--) {
       if (!mounted || gen != _captureGen) return;
@@ -715,6 +764,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _openA11y() async {
+    AppLog.d(_tag, '開啟無障礙設定');
     await widget.engine.openAccessibilitySettings();
     await _refreshA11y();
   }
@@ -937,6 +987,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _openSettingsPage() async {
+    AppLog.d(_tag, '開啟設定頁');
     await Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (context) => SettingsPage(
         fields: _fields(),
@@ -955,6 +1006,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _openLibraryPage() async {
+    AppLog.d(_tag, '開啟腳本庫頁');
     await Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (context) => LibraryPage(
         library: _library,
@@ -974,6 +1026,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   /// ⋯ on the phone bar: actions that are used less often.
   Future<void> _openMore() async {
+    AppLog.d(_tag, '開啟更多選單');
     final busy = _running || _recording;
     final action = await showModalBottomSheet<String>(
       context: context,
@@ -1024,6 +1077,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       },
     );
     if (!mounted) return;
+    AppLog.d(_tag, '更多選單選擇：${action ?? '取消'}');
     switch (action) {
       case 'video':
         await (_screenRecording ? _stopVideo() : _startVideo());
@@ -1344,13 +1398,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Color _statusColor() {
     final text = _status;
-    if (text.contains('緊急') ||
-        text.contains('無法') ||
-        text.contains('失敗') ||
-        text.contains('錯誤') ||
-        text.contains('驗證')) {
-      return ClickSpiritColors.danger;
-    }
+    if (isProblemStatus(text)) return ClickSpiritColors.danger;
     if (text.startsWith('錄製')) return ClickSpiritColors.danger;
     if (text.startsWith('執行')) return ClickSpiritColors.success;
     if (text.startsWith('已')) return ClickSpiritColors.accent;
@@ -1427,3 +1475,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 }
+
+/// Status lines that report a problem; shown in red and logged as warnings.
+bool isProblemStatus(String text) =>
+    text.contains('緊急') || text.contains('無法') || text.contains('失敗') || text.contains('錯誤') || text.contains('驗證');

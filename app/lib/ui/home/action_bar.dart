@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme.dart';
+import '../../util/app_log.dart';
 
 /// Bottom bar of the phone home page: a big 開始/停止 pill, a round record
 /// toggle and a ⋯ button for less common actions.
@@ -55,7 +56,12 @@ class ActionBar extends StatelessWidget {
                 shape: const StadiumBorder(),
                 clipBehavior: Clip.antiAlias,
                 child: InkWell(
-                  onTap: startEnabled ? (running ? onStop : onStart) : null,
+                  onTap: startEnabled
+                      ? () {
+                          AppLog.d('actions', running ? '按停止' : '按開始');
+                          running ? onStop() : onStart();
+                        }
+                      : null,
                   child: SizedBox(
                     height: 56,
                     child: Row(
@@ -87,7 +93,12 @@ class ActionBar extends StatelessWidget {
             icon: recording ? Icons.stop_rounded : Icons.fiber_manual_record_rounded,
             color: ClickSpiritColors.record,
             filled: recording,
-            onTap: recordEnabled ? onToggleRecord : null,
+            onTap: recordEnabled
+                ? () {
+                    AppLog.d('actions', recording ? '按停止錄製' : '按開始錄製');
+                    onToggleRecord();
+                  }
+                : null,
           ),
           const SizedBox(width: 8),
           _round(
@@ -97,7 +108,10 @@ class ActionBar extends StatelessWidget {
             icon: Icons.more_horiz_rounded,
             color: ClickSpiritColors.accent,
             filled: false,
-            onTap: onMore,
+            onTap: () {
+              AppLog.d('actions', '按更多');
+              onMore();
+            },
           ),
         ],
       ),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'glass.dart';
 import 'theme.dart';
+import '../util/app_log.dart';
 
 /// Fields shared by the wide home page and the phone 設定 page. The
 /// controllers belong to the home page, so edits here are live there.
@@ -166,6 +167,12 @@ class _SettingsPageState extends State<SettingsPage> {
   late bool _showBubble = widget.showBubble;
 
   @override
+  void initState() {
+    super.initState();
+    AppLog.d('settings', '設定頁：點擊位置 $_showClicks、小浮窗 $_showBubble、無障礙 ${widget.a11y}');
+  }
+
+  @override
   Widget build(BuildContext context) {
     final secondary = ClickSpiritColors.secondary(context);
     return GlassBackground(
@@ -191,6 +198,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     detail: showClicksDetail(widget.hasOverlay),
                     value: _showClicks,
                     onChanged: (on) async {
+                      AppLog.i('settings', '顯示點擊位置 → $on');
                       setState(() => _showClicks = on);
                       await widget.onShowClicks(on);
                     },
@@ -203,6 +211,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     value: widget.hasBubble && _showBubble,
                     onChanged: widget.hasBubble
                         ? (on) async {
+                            AppLog.i('settings', '顯示小浮窗 → $on');
                             setState(() => _showBubble = on);
                             await widget.onShowBubble(on);
                           }

@@ -203,6 +203,11 @@ jobs:
       - name: Flutter APK (release, debug-signed)
         working-directory: app
         run: flutter build apk --release --no-tree-shake-icons
+      - name: Android unit tests (JUnit)
+        working-directory: app/android
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testReleaseUnitTest --console=plain
       - name: Rename APK
         run: cp app/build/app/outputs/flutter-apk/app-release.apk click-spirit.apk
       - uses: actions/upload-artifact@v4

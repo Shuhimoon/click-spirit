@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../util/app_log.dart';
 import 'click_engine.dart';
 
 /// Android engine. Kotlin forwards calls to the gomobile AAR.
@@ -82,14 +83,25 @@ class ChannelClickEngine implements ClickEngine {
   /// comes back. Returns '' or an error message.
   @override
   Future<String> captureScreen(String path) async {
+    AppLog.d(_tag, '截圖到 $path');
     try {
-      return await _method.invokeMethod<String>('captureScreen', {'path': path}) ?? '';
+      final err = await _method.invokeMethod<String>('captureScreen', {'path': path}) ?? '';
+      if (err.isEmpty) {
+        AppLog.i(_tag, '截圖完成');
+      } else {
+        AppLog.w(_tag, '截圖失敗：$err');
+      }
+      return err;
     } on PlatformException catch (e) {
+      AppLog.w(_tag, '截圖失敗', e);
       return e.message ?? e.code;
-    } on MissingPluginException {
+    } on MissingPluginException catch (e) {
+      AppLog.w(_tag, '此版本沒有截圖方法', e);
       return '此版本不支援截圖';
     }
   }
+
+  static const _tag = 'engine';
 
   @override
   Future<void> emergencyStop() async {
@@ -115,6 +127,7 @@ class ChannelClickEngine implements ClickEngine {
     }
     var screen = screenPng;
     if (screen == null) {
+      AppLog.d(_tag, '測試比對：先截取目前畫面');
       // 測試比對: look at the real screen, like a run would.
       final shot = await _captureBytes();
       if (shot.error.isNotEmpty) return matchErrorJson(shot.error);
@@ -143,12 +156,15 @@ class ChannelClickEngine implements ClickEngine {
       final err = await captureScreen(file.path);
       if (err.isNotEmpty) return (bytes: null, error: err);
       return (bytes: await file.readAsBytes(), error: '');
-    } catch (e) {
+    } catch (e, st) {
+      AppLog.e(_tag, '讀取截圖失敗', e, st);
       return (bytes: null, error: '截圖失敗：$e');
     } finally {
       try {
         if (file != null && file.existsSync()) file.deleteSync();
-      } catch (_) {}
+      } catch (e) {
+        AppLog.w(_tag, '刪除暫存截圖失敗', e);
+      }
     }
   }
 

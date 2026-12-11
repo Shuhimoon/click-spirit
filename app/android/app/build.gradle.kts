@@ -29,6 +29,11 @@ android {
         versionName = flutter.versionName
     }
 
+    testOptions {
+        // Plain JVM unit tests: android.util.Log and friends return defaults.
+        unitTests.isReturnDefaultValues = true
+    }
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.
@@ -50,4 +55,5 @@ flutter {
 
 dependencies {
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar"))))
+    testImplementation("junit:junit:4.13.2")
 }

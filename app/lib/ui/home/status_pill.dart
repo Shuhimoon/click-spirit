@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme.dart';
+import '../../util/app_log.dart';
 
 /// Rounded status line at the top of the phone home page. On Android it also
 /// says whether the accessibility service is on; a tap opens its settings.
@@ -42,7 +43,12 @@ class StatusPill extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         key: const Key('status-pill'),
-        onTap: showA11y ? onOpenA11y : null,
+        onTap: showA11y && onOpenA11y != null
+            ? () {
+                AppLog.d('status', '點狀態列（無障礙 $a11y）');
+                onOpenA11y!();
+              }
+            : null,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
           child: Row(

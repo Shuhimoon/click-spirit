@@ -3,6 +3,7 @@ import 'package:flutter/material.dart' hide Step;
 import '../model/script.dart';
 import 'glass.dart';
 import 'theme.dart';
+import '../util/app_log.dart';
 
 class StepRow {
   StepRow(this.step) : id = _nextId++;
@@ -201,7 +202,10 @@ class StepList extends StatelessWidget {
               tint: tint,
               padding: EdgeInsets.fromLTRB(compact ? 12 : 16, 8, 4, 8),
               child: InkWell(
-                onTap: () => tapToEdit ? onEdit(index) : onSelect(index),
+                onTap: () {
+                  AppLog.d('steps', '點步驟 ${index + 1}（${tapToEdit ? '編輯' : '選取'}）');
+                  tapToEdit ? onEdit(index) : onSelect(index);
+                },
                 borderRadius: radius,
                 child: Row(
                   children: [
@@ -293,6 +297,7 @@ class StepList extends StatelessWidget {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(ClickSpiritRadius.field)),
       color: ClickSpiritColors.card(context),
       onSelected: (value) {
+        AppLog.d('steps', '步驟 ${index + 1} 選單：$value');
         switch (value) {
           case 'edit':
             onEdit(index);
