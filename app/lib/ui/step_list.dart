@@ -147,9 +147,9 @@ class StepList extends StatelessWidget {
         final picked = selected == index;
         final Color? tint;
         if (active) {
-          tint = ClickSpiritColors.systemBlue.withValues(alpha: 0.16);
+          tint = ClickSpiritColors.accent.withValues(alpha: 0.16);
         } else if (picked) {
-          tint = ClickSpiritColors.systemBlue.withValues(alpha: 0.08);
+          tint = ClickSpiritColors.accent.withValues(alpha: 0.08);
         } else {
           tint = null;
         }
@@ -225,7 +225,7 @@ class StepList extends StatelessWidget {
                     _action('編輯', Icons.edit_outlined, ClickSpiritColors.secondary(context), () => onEdit(index)),
                     _action('複製', Icons.content_copy_outlined, ClickSpiritColors.secondary(context),
                         () => onDuplicate(index)),
-                    _action('刪除', Icons.delete_outline, ClickSpiritColors.systemRed, () => onDelete(index)),
+                    _action('刪除', Icons.delete_outline, ClickSpiritColors.danger, () => onDelete(index)),
                     ReorderableDragStartListener(
                       index: index,
                       child: Padding(
@@ -253,7 +253,7 @@ class StepList extends StatelessWidget {
       height: 44,
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: active ? ClickSpiritColors.systemBlue : ClickSpiritColors.systemBlue.withValues(alpha: 0.12),
+        color: active ? ClickSpiritColors.accent : ClickSpiritColors.accent.withValues(alpha: 0.12),
         shape: BoxShape.circle,
       ),
       child: Text(
@@ -262,7 +262,7 @@ class StepList extends StatelessWidget {
           fontSize: 18,
           fontWeight: FontWeight.w600,
           height: 1,
-          color: active ? Colors.white : ClickSpiritColors.systemBlue,
+          color: active ? Colors.white : ClickSpiritColors.accent,
         ),
       ),
     );
@@ -272,7 +272,7 @@ class StepList extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
-        color: ClickSpiritColors.systemBlue,
+        color: ClickSpiritColors.accent,
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(

@@ -856,7 +856,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 fontWeight: FontWeight.w700,
                 height: 1.0,
                 letterSpacing: -2,
-                color: ClickSpiritColors.systemBlue,
+                color: ClickSpiritColors.accent,
                 fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
@@ -1062,7 +1062,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       key: const Key('library-card'),
       padding: const EdgeInsets.fromLTRB(12, 10, 8, 8),
       decoration: BoxDecoration(
-        color: ClickSpiritColors.systemBlue.withValues(alpha: 0.05),
+        color: ClickSpiritColors.accent.withValues(alpha: 0.05),
         borderRadius: BorderRadius.circular(14),
       ),
       child: Column(
@@ -1103,7 +1103,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           Icon(
             isDefault ? Icons.star_rounded : Icons.description_outlined,
             size: 18,
-            color: isDefault ? ClickSpiritColors.systemOrange : secondary,
+            color: isDefault ? ClickSpiritColors.warning : secondary,
           ),
           const SizedBox(width: 8),
           Expanded(
@@ -1138,7 +1138,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             tooltip: '刪除',
             visualDensity: VisualDensity.compact,
             onPressed: () => _deleteFromLibrary(e),
-            icon: const Icon(Icons.delete_outline_rounded, size: 20, color: ClickSpiritColors.systemRed),
+            icon: const Icon(Icons.delete_outline_rounded, size: 20, color: ClickSpiritColors.danger),
           ),
         ],
       ),
@@ -1175,7 +1175,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                   decoration: BoxDecoration(
-                    color: ClickSpiritColors.systemBlue.withValues(alpha: 0.12),
+                    color: ClickSpiritColors.accent.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(999),
                   ),
                   child: Text(
@@ -1184,7 +1184,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
                       height: 1.2,
-                      color: ClickSpiritColors.systemBlue,
+                      color: ClickSpiritColors.accent,
                     ),
                   ),
                 ),
@@ -1244,14 +1244,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             icon: Icons.fiber_manual_record_rounded,
             label: '開始錄製',
             variant: GlassButtonVariant.tinted,
-            color: ClickSpiritColors.systemRed,
+            color: ClickSpiritColors.danger,
           ),
           GlassButton(
             onPressed: _recording ? _stopRecording : null,
             icon: Icons.stop_circle_outlined,
             label: '停止錄製',
             variant: GlassButtonVariant.tinted,
-            color: ClickSpiritColors.systemRed,
+            color: ClickSpiritColors.danger,
           ),
           GlassButton(
             key: const Key('video-record'),
@@ -1259,7 +1259,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             icon: _screenRecording ? Icons.stop_circle_outlined : Icons.videocam_outlined,
             label: _screenRecording ? '停止錄影' : '錄影轉腳本',
             variant: GlassButtonVariant.tinted,
-            color: ClickSpiritColors.systemRed,
+            color: ClickSpiritColors.danger,
           ),
           if (widget.enableCursorCapture)
             GlassButton(
@@ -1329,11 +1329,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         text.contains('失敗') ||
         text.contains('錯誤') ||
         text.contains('驗證')) {
-      return ClickSpiritColors.systemRed;
+      return ClickSpiritColors.danger;
     }
-    if (text.startsWith('錄製')) return ClickSpiritColors.systemRed;
-    if (text.startsWith('執行')) return ClickSpiritColors.systemGreen;
-    if (text.startsWith('已')) return ClickSpiritColors.systemBlue;
+    if (text.startsWith('錄製')) return ClickSpiritColors.danger;
+    if (text.startsWith('執行')) return ClickSpiritColors.success;
+    if (text.startsWith('已')) return ClickSpiritColors.accent;
     return ClickSpiritColors.systemGray;
   }
 

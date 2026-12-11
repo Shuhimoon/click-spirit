@@ -70,8 +70,8 @@ Size screenExtent(List<StepMarker> markers, {Iterable<Offset> extra = const []})
   return Size(w, h);
 }
 
-const _accent = ClickSpiritColors.systemBlue;
-const _active = ClickSpiritColors.systemOrange;
+const _accent = ClickSpiritColors.accent;
+const _active = ClickSpiritColors.warning;
 
 /// Draws one numbered marker at [c] (widget coordinates).
 ///

@@ -217,7 +217,7 @@ class _VideoReviewPageState extends State<VideoReviewPage> {
       key: Key('review-row-${item.index}'),
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
-        color: ClickSpiritColors.systemBlue.withValues(alpha: 0.05),
+        color: ClickSpiritColors.accent.withValues(alpha: 0.05),
         borderRadius: BorderRadius.circular(14),
       ),
       child: Row(
@@ -239,7 +239,7 @@ class _VideoReviewPageState extends State<VideoReviewPage> {
                   style: const TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w600,
-                    color: ClickSpiritColors.systemBlue,
+                    color: ClickSpiritColors.accent,
                     fontFeatures: [FontFeature.tabularFigures()],
                   ),
                 ),
@@ -255,7 +255,7 @@ class _VideoReviewPageState extends State<VideoReviewPage> {
             key: Key('review-delete-${item.index}'),
             tooltip: '刪除這一步',
             onPressed: () => _delete(item),
-            icon: const Icon(Icons.delete_outline_rounded, color: ClickSpiritColors.systemRed),
+            icon: const Icon(Icons.delete_outline_rounded, color: ClickSpiritColors.danger),
           ),
         ],
       ),
@@ -291,7 +291,7 @@ class _VideoReviewPageState extends State<VideoReviewPage> {
                   height: 14,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: ClickSpiritColors.systemRed.withValues(alpha: 0.85),
+                    color: ClickSpiritColors.danger.withValues(alpha: 0.85),
                     border: Border.all(color: Colors.white, width: 2),
                   ),
                 ),

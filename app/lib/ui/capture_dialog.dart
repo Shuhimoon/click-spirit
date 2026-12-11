@@ -353,7 +353,7 @@ class _CaptureScreenPageState extends State<CaptureScreenPage> {
                           Text(_hint, style: TextStyle(fontSize: 12, height: 1.35, color: secondary)),
                           if (_error != null)
                             Text(_error!,
-                                style: const TextStyle(fontSize: 12, height: 1.35, color: ClickSpiritColors.systemRed)),
+                                style: const TextStyle(fontSize: 12, height: 1.35, color: ClickSpiritColors.danger)),
                         ],
                       ),
                     ),
@@ -384,7 +384,7 @@ class _CaptureScreenPageState extends State<CaptureScreenPage> {
                         padding: const EdgeInsets.only(top: 6),
                         child: Text(
                           _formError!,
-                          style: const TextStyle(color: ClickSpiritColors.systemRed, fontSize: 13),
+                          style: const TextStyle(color: ClickSpiritColors.danger, fontSize: 13),
                         ),
                       ),
                     const SizedBox(height: 10),
@@ -505,7 +505,7 @@ class _CapturePainter extends CustomPainter {
       fit.dest,
       Paint()..filterQuality = FilterQuality.medium,
     );
-    const accent = ClickSpiritColors.systemBlue;
+    const accent = ClickSpiritColors.accent;
     final stroke = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2

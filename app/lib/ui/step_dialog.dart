@@ -493,8 +493,7 @@ class _StepEditorDialogState extends State<StepEditorDialog> {
                       if (_error != null)
                         Padding(
                           padding: const EdgeInsets.only(top: 8),
-                          child:
-                              Text(_error!, style: const TextStyle(color: ClickSpiritColors.systemRed, fontSize: 13)),
+                          child: Text(_error!, style: const TextStyle(color: ClickSpiritColors.danger, fontSize: 13)),
                         ),
                     ],
                   ),
