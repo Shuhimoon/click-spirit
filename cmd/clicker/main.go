@@ -21,10 +21,23 @@ func main() {
 	os.Exit(run(os.Args))
 }
 
+// Exit codes: 0 done, 1 error, 2 wrong usage, 130 stopped by Ctrl+C (the
+// usual code for a program ended by SIGINT).
+const (
+	exitOK      = 0
+	exitError   = 1
+	exitUsage   = 2
+	exitStopped = 130
+)
+
+// quietLevel is above every slog level: without -v the command prints only
+// its own Chinese messages, not the English log lines behind them.
+const quietLevel = slog.Level(100)
+
 // setupLogs reads -v (info) or -vv (debug) right after the program name and
-// sends logs to stderr. Without them only warnings and errors are shown.
+// sends logs to stderr. Without them no log lines are shown.
 func setupLogs(args []string) []string {
-	level := slog.LevelWarn
+	level := quietLevel
 	for len(args) > 1 && (args[1] == "-v" || args[1] == "-vv") {
 		if args[1] == "-vv" {
 			level = slog.LevelDebug
@@ -34,7 +47,7 @@ func setupLogs(args []string) []string {
 		args = append([]string{args[0]}, args[2:]...)
 	}
 	core.SetLogger(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})))
-	cliLog().Debug("cli start", "args", args[1:], "level", level.String())
+	cliLog().Debug("cli start", "args", args[1:], "log_level", level.String())
 	return args
 }
 
@@ -73,14 +86,17 @@ func usage() {
 
 用法:
   clicker [-v|-vv] 指令 …   （-v 顯示一般 log，-vv 再加 debug log，寫到 stderr）
-  clicker sample -o file.json
+  clicker sample [-f] -o file.json
   clicker validate file.json
-  clicker run [-dry-run] file.json
+  clicker run [-dry-run] [-screen 寬x高] file.json
   clicker pos
-  clicker match [-threshold 0.9] template.png screenshot.png
+  clicker match [-threshold 0.9] 模板.png 截圖.png   （也可以是 JPEG）
 
 run 會在收到 Ctrl+C 時停止。腳本的 emergency_hotkey 會在非 dry-run 時武裝。
--dry-run 只印出動作，不移動游標。
+-dry-run 只印出動作，不移動游標；會用 -screen 或偵測到的螢幕大小檢查點是否在螢幕內。
+sample 不會覆寫已存在的檔案，除非加 -f。
+validate 也會打開找圖步驟的模板圖片（相對路徑從腳本所在資料夾找）。
+結束碼：0 完成、1 錯誤、2 用法不對、130 被 Ctrl+C 停止。
 pos 印出游標座標；此平台若不支援會結束並回傳錯誤。
 match 在截圖裡找模板，印出 JSON。找到且沒有錯誤時結束碼為 0。
 `)
@@ -90,6 +106,7 @@ func cmdSample(args []string) int {
 	fs := flag.NewFlagSet("sample", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	out := fs.String("o", "", "輸出 JSON 路徑")
+	force := fs.Bool("f", false, "檔案已存在時覆寫")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -97,6 +114,12 @@ func cmdSample(args []string) int {
 		fmt.Fprintln(os.Stderr, "sample: 需要 -o 路徑")
 		return 2
 	}
+	if _, err := os.Stat(*out); err == nil && !*force {
+		cliLog().Warn("sample target exists", "path", *out)
+		fmt.Fprintf(os.Stderr, "sample: %s 已存在，沒有覆寫；要覆寫請加 -f\n", *out)
+		return exitError
+	}
+	cliLog().Debug("writing sample", "path", *out, "force", *force)
 	if err := core.NewSample().Save(*out); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -119,6 +142,11 @@ func cmdValidate(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
+	if err := s.CheckTemplates(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	cliLog().Info("script valid", "file", args[0], "steps", len(s.Steps))
 	fmt.Println("ok")
 	return 0
 }
@@ -127,8 +155,18 @@ func cmdRun(args []string) int {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	dry := fs.Bool("dry-run", false, "只記錄點擊，不控制游標")
+	screen := fs.String("screen", "", "dry-run 時用來檢查座標的螢幕大小，寬x高")
 	if err := fs.Parse(args); err != nil {
 		return 2
+	}
+	var screenW, screenH int
+	if *screen != "" {
+		w, h, err := core.ParseScreenSize(*screen)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "run: -screen", err)
+			return exitUsage
+		}
+		screenW, screenH = w, h
 	}
 	if fs.NArg() != 1 {
 		fmt.Fprintln(os.Stderr, "run: 需要一個 JSON 檔")
@@ -143,11 +181,22 @@ func cmdRun(args []string) int {
 		fmt.Fprintln(os.Stderr, "驗證失敗:", err)
 		return 1
 	}
+	if err := script.CheckTemplates(); err != nil {
+		fmt.Fprintln(os.Stderr, "驗證失敗:", err)
+		return 1
+	}
 
 	var clicker core.Clicker
 	if *dry {
-		clicker = dryClicker{}
-		fmt.Println("dry-run")
+		if screenW == 0 {
+			screenW, screenH = detectScreen()
+		}
+		clicker = dryClicker{w: screenW, h: screenH}
+		if screenW > 0 {
+			fmt.Printf("dry-run（螢幕 %dx%d）\n", screenW, screenH)
+		} else {
+			fmt.Println("dry-run（不知道螢幕大小，不檢查座標）")
+		}
 	} else {
 		clicker, err = platform.New()
 		if err != nil {
@@ -185,7 +234,7 @@ func cmdRun(args []string) int {
 	if err != nil {
 		if errors.Is(err, core.ErrStopped) {
 			fmt.Println("已停止")
-			return 0
+			return exitStopped
 		}
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -222,7 +271,35 @@ func printEvent(ev core.Event) {
 	}
 }
 
-type dryClicker struct{}
+// dryClicker prints actions instead of doing them. With a known screen size
+// it also reports points off the screen, like a real run would.
+type dryClicker struct{ w, h int }
+
+func (d dryClicker) ScreenSize() (int, int, error) { return d.w, d.h, nil }
+
+// detectScreen asks the real backend for the screen size, for dry-run checks.
+// 0, 0 means unknown.
+func detectScreen() (int, int) {
+	c, err := platform.New()
+	if err != nil {
+		cliLog().Debug("no backend for dry-run screen size", "err", err)
+		return 0, 0
+	}
+	if cl, ok := c.(interface{ Close() error }); ok {
+		defer cl.Close()
+	}
+	sz, ok := c.(core.ScreenSizer)
+	if !ok {
+		return 0, 0
+	}
+	w, h, err := sz.ScreenSize()
+	if err != nil {
+		cliLog().Debug("screen size unknown", "err", err)
+		return 0, 0
+	}
+	cliLog().Debug("dry-run screen size", "w", w, "h", h)
+	return w, h
+}
 
 func (dryClicker) MoveTo(x, y int) error {
 	fmt.Printf("move %d %d\n", x, y)
@@ -242,7 +319,7 @@ func cmdMatch(args []string) int {
 		return 2
 	}
 	if fs.NArg() != 2 {
-		fmt.Fprintln(os.Stderr, "match: 需要 template.png 與 screenshot.png")
+		fmt.Fprintln(os.Stderr, "match: 需要模板圖與截圖（PNG 或 JPEG）")
 		return 2
 	}
 	if *th < 0 || *th > 1 {
@@ -250,12 +327,12 @@ func cmdMatch(args []string) int {
 		fmt.Fprintf(os.Stderr, "match: -threshold 要在 0 到 1 之間，現在是 %g\n", *th)
 		return 2
 	}
-	templ, err := loadPNG(fs.Arg(0))
+	templ, err := loadImage(fs.Arg(0))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	screen, err := loadPNG(fs.Arg(1))
+	screen, err := loadImage(fs.Arg(1))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -269,11 +346,20 @@ func cmdMatch(args []string) int {
 	return 0
 }
 
-func loadPNG(path string) (image.Image, error) {
+// loadImage reads a PNG or JPEG file.
+func loadImage(path string) (image.Image, error) {
 	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("找不到圖片檔 %s", path)
+	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("打不開圖片檔 %s：%w", path, err)
 	}
 	defer f.Close()
-	return imagematch.DecodePNGFrom(f)
+	img, err := imagematch.DecodeImage(f)
+	if err != nil {
+		return nil, fmt.Errorf("%s：%w", path, err)
+	}
+	cliLog().Debug("image loaded", "path", path, "size", img.Bounds().Size())
+	return img, nil
 }

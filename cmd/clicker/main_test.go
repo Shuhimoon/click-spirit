@@ -112,7 +112,7 @@ func TestMatchRefusesHugePNG(t *testing.T) {
 	}
 	small := writeFile(t, "small.png", buf.String())
 	code, _, e := capture(t, func() int { return run([]string{"clicker", "match", small, huge}) })
-	if code != 1 || !strings.Contains(e, "too large") {
+	if code != 1 || !strings.Contains(e, "太大") {
 		t.Fatalf("exit %d stderr %q", code, e)
 	}
 	if code, _, _ := capture(t, func() int { return run([]string{"clicker", "match", small}) }); code != 2 {
