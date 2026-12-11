@@ -33,4 +33,13 @@ class AppConfigTest {
         assertFalse(manifest.contains("android.permission.INTERNET"))
         assertTrue(manifest.contains("FOREGROUND_SERVICE_MEDIA_PROJECTION"))
     }
+
+    @Test
+    fun manifestDeclaresNotificationPermissionForTheRecordingNotice() {
+        val manifest = read("src/main/AndroidManifest.xml")
+        assertTrue(
+            "Android 13+ hides the recording notification without POST_NOTIFICATIONS",
+            manifest.contains("android.permission.POST_NOTIFICATIONS"),
+        )
+    }
 }

@@ -3,6 +3,7 @@ package com.clickspirit.click_spirit
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.media.projection.MediaProjectionManager
@@ -362,8 +363,44 @@ class MainActivity : FlutterActivity() {
             File(dir, "錄影-${System.currentTimeMillis()}.mp4").absolutePath
         }
         File(screenPath).parentFile?.mkdirs()
-        val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         pendingScreen = result
+        if (askNotificationsFirst()) return
+        askScreenConsent()
+    }
+
+    /**
+     * L18: on Android 13+ asks once for POST_NOTIFICATIONS so the recording
+     * notification is visible. Returns true when the question is showing;
+     * onRequestPermissionsResult then continues to the screen consent.
+     */
+    private fun askNotificationsFirst(): Boolean {
+        val sdk = Build.VERSION.SDK_INT
+        val granted = sdk < NotificationAsk.FIRST_SDK ||
+            checkSelfPermission(NotificationAsk.PERMISSION) == PackageManager.PERMISSION_GRANTED
+        val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val asked = prefs.getBoolean(KEY_ASKED_NOTIFY, false)
+        Log.d(TAG, "notification permission: sdk=$sdk granted=$granted askedBefore=$asked")
+        if (!NotificationAsk.shouldAsk(sdk, granted, asked)) return false
+        prefs.edit().putBoolean(KEY_ASKED_NOTIFY, true).apply()
+        Log.i(TAG, "asking for POST_NOTIFICATIONS before the first recording")
+        requestPermissions(arrayOf(NotificationAsk.PERMISSION), REQ_NOTIFY)
+        return true
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQ_NOTIFY) return
+        val ok = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
+        if (ok) {
+            Log.i(TAG, "POST_NOTIFICATIONS granted")
+        } else {
+            Log.w(TAG, "POST_NOTIFICATIONS refused; recording runs without a visible notification")
+        }
+        if (pendingScreen != null) askScreenConsent()
+    }
+
+    private fun askScreenConsent() {
+        val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         @Suppress("DEPRECATION")
         startActivityForResult(mpm.createScreenCaptureIntent(), REQ_SCREEN)
     }
@@ -478,6 +515,9 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val TAG = "ClickSpiritMain"
         private const val REQ_SCREEN = 7301
+        private const val REQ_NOTIFY = 7302
+        private const val PREFS = "click_spirit"
+        private const val KEY_ASKED_NOTIFY = "asked_post_notifications"
         private const val NO_SERVICE = "請先在設定中啟用點擊精靈的無障礙服務"
     }
 
