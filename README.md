@@ -54,7 +54,7 @@ click-spirit/
   "repeat": 1,
   "default_interval_ms": 100,
   "loop_interval_ms": 500,
-  "start_delay_ms": 200
+  "start_delay_s": 3
 }
 ```
 
@@ -115,7 +115,7 @@ click-spirit/
 
 `core/imagematch` 是純 Go，沒有 OpenCV、也沒有 cgo。影像先轉成灰階（Rec.601），再用積分圖算零均值正規化互相關。分數在 -1 到 1。模板沒有對比時會失敗。畫面夠大時會先做 2 倍縮小的粗搜，再在附近細搜；粗搜分數太低或細搜明顯變差時改回全圖掃描。`FindAll` 用門檻加非最大抑制。
 
-不支援縮放與旋轉。模板要與畫面上的圖一樣大、一樣正。Android 上請用「從螢幕裁切」在同一支手機截模板，大小才會一致；截圖時點擊標記與小浮窗會先暫時隱藏，不會被截進去。系統限制無障礙截圖約每 0.35 秒一次，所以 `poll_ms` 小於這個值時實際輪詢會變慢。亮度小幅變化與輕微雜訊仍可命中，因為 ZNCC 對亮度平移與縮放不敏感。
+原尺寸找不到時，會再試 0.8、1.25、0.67、1.5 倍，所以換解析度或縮放比例不同的螢幕，按鈕大小差一些也找得到（結果的 `scale` 寫出用了幾倍）。多試的尺寸只做粗略搜尋，圖不在畫面上時幾乎不會變慢。不支援旋轉。最準的做法仍是在同一支手機用「從螢幕裁切」截模板；截圖時點擊標記與小浮窗會先暫時隱藏，不會被截進去。系統限制無障礙截圖約每 0.35 秒一次，所以 `poll_ms` 小於這個值時實際輪詢會變慢。亮度小幅變化與輕微雜訊仍可命中，因為 ZNCC 對亮度平移與縮放不敏感。
 
 ### 錄製與回放
 
@@ -357,10 +357,12 @@ go install golang.org/x/mobile/cmd/gomobile@latest
 go install golang.org/x/mobile/cmd/gobind@latest
 gomobile init
 bash scripts/build-android-aar.sh
-cd app && flutter build apk --no-tree-shake-icons
+cd app && flutter build apk --split-per-abi --no-tree-shake-icons
 ```
 
 AAR 輸出到 `app/android/app/libs/clickspirit.aar`。Java 套件是 `com.clickspirit.mobile`。`minSdk` 為 24，因為 `dispatchGesture` 從 API 24 才有。
+
+GitHub 建置會依 CPU 產生三個 APK：`click-spirit-arm64-v8a.apk`（近幾年的手機幾乎都是這個）、`click-spirit-armeabi-v7a.apk`（舊的 32 位元手機）、`click-spirit-x86_64.apk`（電腦上的模擬器）。每個只帶一種 CPU 的程式，所以比全部包在一起小很多。App 不需要網路權限，無障礙服務也不讀畫面內容，只負責點擊與截圖。
 
 #### 用自己的金鑰簽正式版 APK
 
@@ -419,9 +421,10 @@ AAR 輸出到 `app/android/app/libs/clickspirit.aar`。Java 套件是 `com.click
 
 - 桌面事件要繼續用 FFI 輪詢 `CS_PollEvent`，還是改成 `NativeCallable` 由 Go 直接回呼 Dart。
 - macOS 全域熱鍵仍缺 `CGEventTap`（需要輔助使用權限）。Linux 有 X11 時用 `XGrabKey`，否則用 evdev。Windows 用 `RegisterHotKey`，Android 用 `EmergencyStop`。
+- Android 建置會警告 `android.builtInKotlin=false` 和 `android.newDsl=false` 在 Android Gradle plugin 10 會移除。這兩個設定要等 Flutter 外掛（file_selector_android、jni）不再自己套用舊的 Kotlin 外掛才能拿掉；Gradle 目前固定在 9.x，不影響建置。
 - DPI 與多螢幕的座標縮放還沒有完整規格。腳本目前要求 X、Y 大於等於 0，虛擬桌面原點為負的螢幕會點不到。
 - 程式碼簽章與公證的發佈流程（macOS notarize、Windows 簽章）還沒有自動化。
-- 截圖：Linux X11 已能截全螢幕（`CS_CaptureScreenPNG`）。Android 11 以上用無障礙服務的 `takeScreenshot`（`mobile.ScreenCapturer`，原始 RGBA 畫面，不經 PNG）。Windows、macOS 的 `core.ScreenCapturer` 仍未實作。找圖演算法在 `core/imagematch`，有截圖就能跑。不支援縮放與旋轉。
+- 截圖：Linux X11 已能截全螢幕（`CS_CaptureScreenPNG`）。Android 11 以上用無障礙服務的 `takeScreenshot`（`mobile.ScreenCapturer`，原始 RGBA 畫面，不經 PNG）。Windows、macOS 的 `core.ScreenCapturer` 仍未實作。找圖演算法在 `core/imagematch`，有截圖就能跑。支援 0.67 到 1.5 倍的大小差異，不支援旋轉。
 - 錄製在 Linux 已接上（X11 `XRecord`，否則 evdev）。Windows 與 macOS 的全域滑鼠鉤子還沒做。事件轉腳本與回放已可用。
 - Wayland 下的座標與截圖：uinput 只能送出絕對座標，讀不到游標，也不能截圖。錄製改讀 evdev，座標是近似值。之後可走 xdg-desktop-portal 的 RemoteDesktop（輸入）與 ScreenCast（截圖）。
 - uinput 絕對座標與多螢幕：裝置範圍來自 `CLICK_SPIRIT_SCREEN` 或 `NewUinput`，尚未對應多螢幕原點與縮放。

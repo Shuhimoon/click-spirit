@@ -86,7 +86,10 @@ class ClickAccessibilityService : AccessibilityService(), GestureDispatcher, Cli
         }
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        // Only announcements are subscribed (see accessibility_service_config.xml).
+        Log.d(TAG, "accessibility event ignored: ${event?.eventType}")
+    }
 
     override fun onInterrupt() {}
 
