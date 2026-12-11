@@ -1,10 +1,12 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 )
 
 // Button is a mouse button name stored in a script.
@@ -152,7 +154,7 @@ type Script struct {
 	LoopIntervalMs    int    `json:"loop_interval_ms"`
 	// StartDelayMs is the legacy fine-grained start pause. It still runs,
 	// after the countdown, so older scripts behave as before.
-	StartDelayMs int `json:"start_delay_ms"`
+	StartDelayMs int `json:"start_delay_ms,omitempty"`
 	// StartDelaySec is 「幾秒後開始此腳本」: a visible countdown before the
 	// first click. Nil (field missing in older files) means
 	// DefaultStartDelaySec; 0 starts immediately.
@@ -168,17 +170,17 @@ type Script struct {
 // clicks must be in 0..3 (0 means one click at run time).
 func (s *Script) Validate() error {
 	if s == nil {
-		return errors.New("nil script")
+		return errors.New("腳本是空的")
 	}
 	if len(s.Steps) == 0 {
-		return errors.New("steps must be non-empty")
+		return errors.New("steps 不能是空的：腳本至少要有一個步驟")
 	}
 	if err := checkScriptNumbers(s); err != nil {
 		return err
 	}
 	if s.EmergencyHotkey != "" {
 		if _, err := ParseHotkey(s.EmergencyHotkey); err != nil {
-			return fmt.Errorf("emergency_hotkey: %w", err)
+			return fmt.Errorf("emergency_hotkey（緊急停止快捷鍵）看不懂：%w", err)
 		}
 	}
 	for i, st := range s.Steps {
@@ -190,29 +192,30 @@ func (s *Script) Validate() error {
 }
 
 func validateStep(i int, st Step) error {
+	n := i + 1 // the app numbers steps from 1
 	if st.X < 0 || st.Y < 0 {
-		return fmt.Errorf("step %d: X and Y must be >= 0", i)
+		return fmt.Errorf("第 %d 步的 x、y 不能小於 0（現在是 %d, %d）", n, st.X, st.Y)
 	}
 	switch {
 	case st.IntervalMs < 0:
-		return fmt.Errorf("step %d: interval_ms must be >= 0", i)
+		return fmt.Errorf("第 %d 步的 interval_ms（點完後等待）不能小於 0", n)
 	case st.HoldMs < 0:
-		return fmt.Errorf("step %d: hold_ms must be >= 0", i)
+		return fmt.Errorf("第 %d 步的 hold_ms（按住時間）不能小於 0", n)
 	case st.HoldMs > MaxHoldMs:
-		return fmt.Errorf("step %d: hold_ms must be <= %d (Android gestures cannot be longer)", i, MaxHoldMs)
+		return fmt.Errorf("第 %d 步的 hold_ms（按住時間）最多 %d 毫秒，現在是 %d（Android 的手勢不能更長）", n, MaxHoldMs, st.HoldMs)
 	case st.Repeat < 0:
-		return fmt.Errorf("step %d: repeat must be >= 0", i)
+		return fmt.Errorf("第 %d 步的 repeat（重複次數）不能小於 0", n)
 	}
 	if !st.Button.Valid() {
-		return fmt.Errorf("step %d: invalid button %q", i, st.Button)
+		return fmt.Errorf("第 %d 步的 button 只能是 left、right 或 middle，現在是 %q", n, st.Button)
 	}
 	if st.Clicks < 0 || st.Clicks > 3 {
-		return fmt.Errorf("step %d: clicks must be 0..3", i)
+		return fmt.Errorf("第 %d 步的 clicks（連點次數）要在 0 到 3 之間，現在是 %d", n, st.Clicks)
 	}
-	return validateTarget(i, st.Target)
+	return validateTarget(n, st.Target)
 }
 
-func validateTarget(i int, t *Target) error {
+func validateTarget(n int, t *Target) error {
 	if t == nil {
 		return nil
 	}
@@ -221,37 +224,39 @@ func validateTarget(i int, t *Target) error {
 		return nil
 	case TargetCircle:
 		if t.CX < 0 || t.CY < 0 || t.R < 0 {
-			return fmt.Errorf("step %d: circle cx, cy, and r must be >= 0", i)
+			return fmt.Errorf("第 %d 步的圓形範圍 cx、cy、r 不能小於 0", n)
 		}
 		return nil
 	case TargetImage:
 		if t.Template == "" && t.TemplateB64 == "" {
-			return fmt.Errorf("step %d: image target needs template or template_b64", i)
+			return fmt.Errorf("第 %d 步是找圖片，但沒有 template（模板圖片）", n)
 		}
 		if t.Threshold < 0 || t.Threshold > 1 {
-			return fmt.Errorf("step %d: threshold must be 0..1", i)
+			return fmt.Errorf("第 %d 步的 threshold（相似度門檻）要在 0 到 1 之間，現在是 %g", n, t.Threshold)
 		}
 		switch t.OnNotFound {
 		case "", OnNotFoundSkip, OnNotFoundWait, OnNotFoundStop:
 		default:
-			return fmt.Errorf("step %d: on_not_found must be skip, wait, or stop", i)
+			return fmt.Errorf("第 %d 步的 on_not_found 只能是 skip、wait 或 stop，現在是 %q", n, t.OnNotFound)
 		}
-		if t.TimeoutMs < 0 || t.PollMs < 0 {
-			return fmt.Errorf("step %d: negative timeout or poll", i)
+		if t.TimeoutMs < 0 {
+			return fmt.Errorf("第 %d 步的 timeout_ms（等待上限）不能小於 0", n)
+		}
+		if t.PollMs < 0 {
+			return fmt.Errorf("第 %d 步的 poll_ms（重找間隔）不能小於 0", n)
 		}
 		if t.Region != nil {
 			r := t.Region
 			if r.X < 0 || r.Y < 0 || r.W < 0 || r.H < 0 {
-				return fmt.Errorf("step %d: region must be >= 0", i)
+				return fmt.Errorf("第 %d 步的 region（搜尋範圍）x、y、w、h 不能小於 0", n)
 			}
 		}
 		return nil
 	default:
-		return fmt.Errorf("step %d: unknown target kind %q", i, t.Kind)
+		return fmt.Errorf("第 %d 步的目標 kind 只能是 point、circle 或 image，現在是 %q", n, t.Kind)
 	}
 }
 
-// Marshal returns indented JSON using the snake_case field tags.
 func (s *Script) Marshal() ([]byte, error) {
 	if s == nil {
 		return nil, errors.New("nil script")
@@ -268,9 +273,11 @@ func (s *Script) Marshal() ([]byte, error) {
 // leaves the key out must not turn into an endless click loop.
 func Unmarshal(data []byte) (*Script, error) {
 	var s Script
-	if err := json.Unmarshal(data, &s); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&s); err != nil {
 		scriptLog().Warn("script json rejected", "err", err, "bytes", len(data))
-		return nil, err
+		return nil, explainJSONError(err)
 	}
 	var keys map[string]json.RawMessage
 	if err := json.Unmarshal(data, &keys); err == nil {
@@ -281,6 +288,20 @@ func Unmarshal(data []byte) (*Script, error) {
 	}
 	scriptLog().Debug("script parsed", "name", s.Name, "steps", len(s.Steps), "repeat", s.Repeat)
 	return &s, nil
+}
+
+// explainJSONError turns encoding/json errors into a Chinese message. The
+// original error stays wrapped for errors.As.
+func explainJSONError(err error) error {
+	msg := err.Error()
+	if name, ok := strings.CutPrefix(msg, "json: unknown field "); ok {
+		return fmt.Errorf("腳本裡有不認得的欄位 %s，可能是打錯字：%w", name, err)
+	}
+	var typeErr *json.UnmarshalTypeError
+	if errors.As(err, &typeErr) {
+		return fmt.Errorf("腳本欄位 %s 的值類型不對（要 %s）：%w", typeErr.Field, typeErr.Type, err)
+	}
+	return fmt.Errorf("腳本不是正確的 JSON：%w", err)
 }
 
 // Save writes the script as indented JSON.
@@ -309,7 +330,6 @@ func NewSample() *Script {
 		Repeat:            1,
 		DefaultIntervalMs: 100,
 		LoopIntervalMs:    500,
-		StartDelayMs:      200,
 		StartDelaySec:     intPtr(DefaultStartDelaySec),
 		Steps: []Step{
 			{X: 100, Y: 200, Button: ButtonLeft, Clicks: 1, IntervalMs: 50, HoldMs: 0},
@@ -353,18 +373,22 @@ func StartDelay(sec int) *int { return &sec }
 
 func checkScriptNumbers(s *Script) error {
 	switch {
-	case s.Version < 0:
-		return errors.New("version must be >= 0")
+	case s.Version < 0 || s.Version > ScriptVersion:
+		return fmt.Errorf("version 是 %d，這個版本的點擊精靈只看得懂 %d", s.Version, ScriptVersion)
 	case s.Repeat < 0:
-		return errors.New("repeat must be >= 0 (0 loops forever)")
+		return errors.New("repeat（重複次數）不能小於 0（0 代表無限重複）")
 	case s.DefaultIntervalMs < 0:
-		return errors.New("default_interval_ms must be >= 0")
+		return errors.New("default_interval_ms（預設間隔）不能小於 0")
 	case s.LoopIntervalMs < 0:
-		return errors.New("loop_interval_ms must be >= 0")
+		return errors.New("loop_interval_ms（每輪間隔）不能小於 0")
 	case s.StartDelayMs < 0:
-		return errors.New("start_delay_ms must be >= 0")
+		return errors.New("start_delay_ms（開始前額外等待）不能小於 0")
 	case s.StartDelaySec != nil && (*s.StartDelaySec < 0 || *s.StartDelaySec > MaxStartDelaySec):
-		return fmt.Errorf("start_delay_s must be 0..%d", MaxStartDelaySec)
+		return fmt.Errorf("start_delay_s（開始倒數秒數）要在 0 到 %d 之間，現在是 %d", MaxStartDelaySec, *s.StartDelaySec)
 	}
 	return nil
 }
+
+// ScriptVersion is the newest script format this build understands. 0 is
+// accepted as the same format (files written before the field existed).
+const ScriptVersion = 1

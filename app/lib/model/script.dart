@@ -249,7 +249,7 @@ class Script {
       repeat: 1,
       defaultIntervalMs: 100,
       loopIntervalMs: 500,
-      startDelayMs: 200,
+      startDelayMs: 0,
       startDelaySec: 3,
       steps: [
         Step(x: 100, y: 200, button: 'left', clicks: 1, intervalMs: 50, holdMs: 0),

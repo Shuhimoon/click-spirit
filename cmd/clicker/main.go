@@ -237,12 +237,17 @@ func (dryClicker) Click(b core.Button, count, holdMs int) error {
 func cmdMatch(args []string) int {
 	fs := flag.NewFlagSet("match", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	th := fs.Float64("threshold", 0.9, "分數門檻，小於等於 0 時用 0.9")
+	th := fs.Float64("threshold", 0.9, "分數門檻，0 到 1；0 時用 0.9")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if fs.NArg() != 2 {
 		fmt.Fprintln(os.Stderr, "match: 需要 template.png 與 screenshot.png")
+		return 2
+	}
+	if *th < 0 || *th > 1 {
+		cliLog().Warn("match threshold out of range", "threshold", *th)
+		fmt.Fprintf(os.Stderr, "match: -threshold 要在 0 到 1 之間，現在是 %g\n", *th)
 		return 2
 	}
 	templ, err := loadPNG(fs.Arg(0))

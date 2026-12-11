@@ -147,7 +147,7 @@ func TestX11HoldStopsAtOnce(t *testing.T) {
 
 	// Off-screen point is refused.
 	s2 := &core.Script{Version: 1, Repeat: 1, StartDelaySec: core.StartDelay(0), Steps: []core.Step{{X: w + 50, Y: 5, Button: core.ButtonLeft}}}
-	if err := r.Run(context.Background(), s2); err == nil || !strings.Contains(err.Error(), "not inside") {
+	if err := r.Run(context.Background(), s2); err == nil || !strings.Contains(err.Error(), "不在螢幕") {
 		t.Fatalf("off-screen err = %v", err)
 	}
 }

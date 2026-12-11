@@ -135,3 +135,51 @@ func TestVerboseFlagTurnsOnLogs(t *testing.T) {
 		t.Fatalf("-vv stderr %q", debug)
 	}
 }
+
+// L10: typos and unknown versions are reported, in Chinese.
+func TestValidateCatchesTyposAndVersion(t *testing.T) {
+	typo := writeFile(t, "typo.json", `{"version":1,"repeat":1,"typo_ms":5,"steps":[{"x":1,"y":1,"button":"left"}]}`)
+	code, _, e := capture(t, func() int { return run([]string{"clicker", "validate", typo}) })
+	if code != 1 || !strings.Contains(e, "typo_ms") || !strings.Contains(e, "不認得的欄位") {
+		t.Fatalf("typo: exit %d stderr %q", code, e)
+	}
+	v9 := writeFile(t, "v9.json", `{"version":9,"repeat":1,"steps":[{"x":1,"y":1,"button":"left"}]}`)
+	code, _, e = capture(t, func() int { return run([]string{"clicker", "validate", v9}) })
+	if code != 1 || !strings.Contains(e, "version") || !strings.Contains(e, "9") {
+		t.Fatalf("v9: exit %d stderr %q", code, e)
+	}
+}
+
+// L11: the match threshold must be between 0 and 1.
+func TestMatchThresholdRange(t *testing.T) {
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewGray(image.Rect(0, 0, 4, 4))); err != nil {
+		t.Fatal(err)
+	}
+	small := writeFile(t, "small.png", buf.String())
+	for _, th := range []string{"2", "-1", "1.01"} {
+		code, _, e := capture(t, func() int { return run([]string{"clicker", "match", "-threshold", th, small, small}) })
+		if code != 2 || !strings.Contains(e, "threshold") || !strings.Contains(e, "0 到 1") {
+			t.Fatalf("threshold %s: exit %d stderr %q", th, code, e)
+		}
+	}
+	// An in-range threshold is not refused (a flat 4x4 image may still not match).
+	if code, _, e := capture(t, func() int { return run([]string{"clicker", "match", "-threshold", "0.5", small, small}) }); code == 2 {
+		t.Fatalf("threshold 0.5: exit %d stderr %q", code, e)
+	}
+}
+
+// L14: the sample uses one start delay only.
+func TestSampleHasOneStartDelay(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.json")
+	if code, _, e := capture(t, func() int { return run([]string{"clicker", "sample", "-o", path}) }); code != 0 {
+		t.Fatalf("sample exit %d: %s", code, e)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "start_delay_ms") || !strings.Contains(string(b), `"start_delay_s": 3`) {
+		t.Fatalf("sample:\n%s", b)
+	}
+}

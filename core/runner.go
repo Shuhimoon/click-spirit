@@ -87,7 +87,7 @@ type ScreenSizer interface {
 }
 
 // ErrOutsideScreen is returned when a step's point is outside the screen.
-var ErrOutsideScreen = errors.New("point is outside the screen")
+var ErrOutsideScreen = errors.New("座標在螢幕外")
 
 // CursorLocator is implemented by clickers that can read the pointer position.
 type CursorLocator interface {
@@ -383,7 +383,7 @@ func (f flight) checkOnScreen(step, x, y int) error {
 		return nil
 	}
 	if x >= w || y >= h {
-		err := fmt.Errorf("step %d: %w: %d,%d is not inside %dx%d", step, ErrOutsideScreen, x, y, w, h)
+		err := fmt.Errorf("第 %d 步：%w：%d,%d 不在螢幕 %dx%d 內", step+1, ErrOutsideScreen, x, y, w, h)
 		runLog().Warn("point outside screen", "step", step, "x", x, "y", y, "w", w, "h", h)
 		return err
 	}

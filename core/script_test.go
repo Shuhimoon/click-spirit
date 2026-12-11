@@ -99,12 +99,16 @@ func TestJSONRoundTripAndSaveLoad(t *testing.T) {
 	text := string(b)
 	for _, key := range []string{
 		"version", "name", "steps", "repeat",
-		"default_interval_ms", "loop_interval_ms", "start_delay_ms",
+		"default_interval_ms", "loop_interval_ms", "start_delay_s",
 		"interval_ms", "hold_ms", "clicks", "button",
 	} {
 		if !strings.Contains(text, `"`+key+`"`) {
 			t.Fatalf("missing key %s in %s", key, text)
 		}
+	}
+	// The sample uses only the seconds countdown, so the ms delay is left out.
+	if strings.Contains(text, `"start_delay_ms"`) {
+		t.Fatalf("sample should have one start delay: %s", text)
 	}
 	if strings.Contains(text, "IntervalMs") || strings.Contains(text, "DefaultIntervalMs") {
 		t.Fatalf("Go field name leaked into JSON: %s", text)

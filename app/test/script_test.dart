@@ -45,7 +45,7 @@ void main() {
     expect(back.steps[1].clicks, 2);
     expect(back.defaultIntervalMs, 100);
     expect(back.loopIntervalMs, 500);
-    expect(back.startDelayMs, 200);
+    expect(back.startDelayMs, 0);
   });
 
   test('missing numbers default to zero', () {
@@ -90,7 +90,7 @@ void main() {
     expect(first.containsKey('target'), isFalse);
     expect(first.containsKey('repeat'), isFalse);
     expect(jsonEncode(saved), jsonEncode(original));
-    expect(jsonEncode(Script.sample().toJson()), jsonEncode({...original, 'start_delay_s': 3}));
+    expect(jsonEncode(Script.sample().toJson()), jsonEncode({...original, 'start_delay_ms': 0, 'start_delay_s': 3}));
   });
 
   test('circle and image targets round-trip', () {
@@ -191,5 +191,11 @@ void main() {
       startDelayMs: 0,
     );
     expect(script.toJson().containsKey('emergency_hotkey'), isFalse);
+  });
+
+  test('sample uses only the countdown, like the Go sample', () {
+    final s = Script.sample();
+    expect(s.startDelayMs, 0);
+    expect(s.startDelaySec, 3);
   });
 }
