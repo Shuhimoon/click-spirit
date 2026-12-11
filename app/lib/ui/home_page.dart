@@ -1203,6 +1203,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               onDelete: _delete,
               onDuplicate: _duplicate,
               onReorder: _reorder,
+              tapToEdit: !widget.enableCursorCapture,
             ),
           ),
         ],
