@@ -90,8 +90,9 @@ class MainActivity : FlutterActivity() {
         ClickAccessibilityService.instance?.let { service ->
             try {
                 Mobile.setDispatcher(service)
-            } catch (ignored: Throwable) {
-                // The AAR is loaded with the engine; ignore a missing class during early startup.
+            } catch (t: Throwable) {
+                // The AAR is loaded with the engine; a missing class during early startup is expected.
+                Log.w(TAG, "setDispatcher on resume failed", t)
             }
         }
 
@@ -436,7 +437,8 @@ class MainActivity : FlutterActivity() {
         } finally {
             try {
                 retriever.release()
-            } catch (ignored: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "video frame: retriever release failed", t)
             }
         }
     }

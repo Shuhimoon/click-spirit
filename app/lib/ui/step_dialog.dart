@@ -251,6 +251,7 @@ class _StepEditorDialogState extends State<StepEditorDialog> {
           _busy = false;
         });
       } catch (e) {
+        AppLog.w(_tag, 'template from the screenshot could not be saved', e);
         if (!mounted) return;
         setState(() {
           _busy = false;

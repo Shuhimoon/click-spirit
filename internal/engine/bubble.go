@@ -132,6 +132,7 @@ func (e *Engine) StartScreenRecording(videoPath string) error {
 		note = "沒有指定影片路徑，只記錄點擊"
 	default:
 		if err := v.Start(videoPath); err != nil {
+			engineLog().Warn("video could not start, recording clicks only", "path", videoPath, "err", err)
 			note = "無法錄影：" + err.Error() + "；只記錄點擊"
 		} else {
 			path = videoPath
@@ -166,11 +167,17 @@ func (e *Engine) StopScreenRecording() string {
 	}
 	if path != "" && v != nil {
 		if err := v.Stop(); err != nil {
+			engineLog().Warn("video did not stop cleanly", "path", path, "err", err)
 			out.Note = strings.TrimSpace(out.Note + " 影片結束時出錯：" + err.Error())
 		}
 	}
 	e.syncBubble()
-	b, _ := json.Marshal(out)
+	engineLog().Info("screen recording stopped", "video", path, "clicks", len(out.Clicks), "error", out.Error)
+	b, err := json.Marshal(out)
+	if err != nil {
+		engineLog().Error("screen recording result could not be encoded", "err", err)
+		return `{"clicks":[],"error":"internal encoding error"}`
+	}
 	return string(b)
 }
 

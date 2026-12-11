@@ -73,7 +73,8 @@ class ClickAccessibilityService : AccessibilityService(), GestureDispatcher, Cli
                 Mobile.setDispatcher(null)
                 Mobile.setOverlay(null)
                 Mobile.setCapturer(null)
-            } catch (ignored: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "release: clearing Go bindings failed", t)
             }
         }
         mainHandler.post {
@@ -123,7 +124,8 @@ class ClickAccessibilityService : AccessibilityService(), GestureDispatcher, Cli
                     onRect = { x, y, w, h, visible ->
                         try {
                             Mobile.setBubbleRect(x.toLong(), y.toLong(), w.toLong(), h.toLong(), visible)
-                        } catch (ignored: Throwable) {
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "bubble: setBubbleRect failed", t)
                         }
                     },
                 ).also { bubble = it }
@@ -229,7 +231,8 @@ class ClickAccessibilityService : AccessibilityService(), GestureDispatcher, Cli
         if (picker === view) picker = null
         try {
             (getSystemService(WINDOW_SERVICE) as? WindowManager)?.removeView(view)
-        } catch (ignored: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "pick: remove overlay failed", t)
         }
     }
 

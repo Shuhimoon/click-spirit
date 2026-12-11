@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
@@ -20,7 +21,27 @@ func main() {
 	os.Exit(run(os.Args))
 }
 
+// setupLogs reads -v (info) or -vv (debug) right after the program name and
+// sends logs to stderr. Without them only warnings and errors are shown.
+func setupLogs(args []string) []string {
+	level := slog.LevelWarn
+	for len(args) > 1 && (args[1] == "-v" || args[1] == "-vv") {
+		if args[1] == "-vv" {
+			level = slog.LevelDebug
+		} else if level > slog.LevelInfo {
+			level = slog.LevelInfo
+		}
+		args = append([]string{args[0]}, args[2:]...)
+	}
+	core.SetLogger(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})))
+	cliLog().Debug("cli start", "args", args[1:], "level", level.String())
+	return args
+}
+
+func cliLog() *slog.Logger { return core.Logger("cmd/clicker") }
+
 func run(args []string) int {
+	args = setupLogs(args)
 	if len(args) < 2 {
 		usage()
 		return 2
@@ -40,6 +61,7 @@ func run(args []string) int {
 		usage()
 		return 0
 	default:
+		cliLog().Warn("unknown command", "cmd", args[1])
 		fmt.Fprintf(os.Stderr, "未知指令 %q\n", args[1])
 		usage()
 		return 2
@@ -50,6 +72,7 @@ func usage() {
 	fmt.Fprintf(os.Stderr, `點擊精靈 clicker
 
 用法:
+  clicker [-v|-vv] 指令 …   （-v 顯示一般 log，-vv 再加 debug log，寫到 stderr）
   clicker sample -o file.json
   clicker validate file.json
   clicker run [-dry-run] file.json
@@ -157,6 +180,7 @@ func cmdRun(args []string) int {
 		}
 		defer src.Stop()
 	}
+	cliLog().Info("running script", "file", fs.Arg(0), "dry_run", *dry)
 	err = runner.Run(ctx, script)
 	if err != nil {
 		if errors.Is(err, core.ErrStopped) {
@@ -232,6 +256,7 @@ func cmdMatch(args []string) int {
 		return 1
 	}
 	hit := imagematch.MatchImages(screen, templ, *th)
+	cliLog().Info("match done", "found", hit.Found, "score", hit.Score, "error", hit.Error)
 	fmt.Println(hit.JSON())
 	if hit.Error != "" || !hit.Found {
 		return 1

@@ -1,5 +1,6 @@
 package com.clickspirit.click_spirit
 
+import android.util.Log
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
@@ -23,6 +24,8 @@ import kotlin.math.hypot
  * rectangle in screen pixels so scripts never tap it.
  */
 @SuppressLint("ViewConstructor")
+private const val TAG = "ClickSpiritBubble"
+
 class BubbleOverlay(
     context: Context,
     private val onAction: (String) -> Unit,
@@ -92,6 +95,7 @@ class BubbleOverlay(
 
     fun show() {
         if (attached) return
+        Log.d(TAG, "show bubble")
         val (sw, sh) = screenSize()
         if (knobX == 0 && knobY == 0) {
             knobX = sw - knob - (12 * density).toInt()
@@ -110,9 +114,11 @@ class BubbleOverlay(
 
     fun hide() {
         if (!attached) return
+        Log.d(TAG, "hide bubble")
         try {
             wm.removeView(this)
-        } catch (ignored: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "bubble: remove view failed", t)
         }
         attached = false
         onRect(0, 0, 0, 0, false)
@@ -124,7 +130,8 @@ class BubbleOverlay(
         try {
             wm.removeView(this)
             wm.addView(this, params)
-        } catch (ignored: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "bubble: raise failed", t)
         }
         publish()
     }
@@ -152,7 +159,8 @@ class BubbleOverlay(
         if (attached) {
             try {
                 wm.updateViewLayout(this, params)
-            } catch (ignored: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "bubble: update layout failed", t)
             }
         }
         invalidate()
@@ -253,7 +261,9 @@ class BubbleOverlay(
         expanded = false
         relayout()
         if (inButtons) {
-            onAction(listOf("record", "start", "stop")[index])
+            val action = listOf("record", "start", "stop")[index]
+            Log.i(TAG, "bubble button: $action")
+            onAction(action)
         }
     }
 }

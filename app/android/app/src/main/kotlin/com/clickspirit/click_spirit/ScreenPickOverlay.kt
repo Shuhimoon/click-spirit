@@ -1,5 +1,6 @@
 package com.clickspirit.click_spirit
 
+import android.util.Log
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
@@ -24,6 +25,8 @@ import kotlin.math.roundToInt
  * same space that GestureDescription taps use, so no scaling is needed.
  */
 @SuppressLint("ViewConstructor")
+private const val TAG = "ClickSpiritPick"
+
 class ScreenPickOverlay(
     context: Context,
     private val circle: Boolean,
@@ -126,6 +129,7 @@ class ScreenPickOverlay(
     private fun finish(result: Map<String, Any?>) {
         if (done) return
         done = true
+        Log.i(TAG, "pick finished: $result")
         onResult(result)
     }
 

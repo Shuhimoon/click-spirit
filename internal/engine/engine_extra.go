@@ -73,27 +73,38 @@ func (e *Engine) SetHotkey(name string) error {
 	}
 	src, err := factory(name)
 	if err != nil {
+		engineLog().Warn("emergency hotkey not available", "hotkey", name, "err", err)
 		return err
 	}
 	if err := src.Start(func() { e.EmergencyStop() }); err != nil {
 		src.Stop()
+		engineLog().Warn("emergency hotkey could not start", "hotkey", name, "err", err)
 		return err
 	}
 	e.mu.Lock()
 	e.hotkey = src
 	e.hotkeyName = name
 	e.mu.Unlock()
+	engineLog().Info("emergency hotkey armed", "hotkey", name)
 	return nil
 }
 
 // EmergencyStop emits an emergency_stop event and cancels the active run.
 func (e *Engine) EmergencyStop() {
+	engineLog().Warn("emergency stop")
 	e.onRunnerEvent(core.Event{Kind: core.EventEmergencyStop, StepIndex: -1})
 	e.Stop()
 }
 
 // StartRecording begins capturing pointer events from the input factory.
-func (e *Engine) StartRecording() error {
+func (e *Engine) StartRecording() (err error) {
+	defer func() {
+		if err != nil {
+			engineLog().Warn("recording could not start", "err", err)
+		} else {
+			engineLog().Info("recording started")
+		}
+	}()
 	e.mu.Lock()
 	factory := e.newInput
 	e.mu.Unlock()
@@ -153,14 +164,18 @@ func (e *Engine) StopRecording() (string, error) {
 	e.rec = nil
 	e.mu.Unlock()
 	if rec == nil {
+		engineLog().Warn("stop recording asked while not recording")
 		return "", errors.New("not recording")
 	}
 	rec.Stop()
 	e.syncBubble()
-	script, err := record.ToScript(rec.Events(), opt)
+	events := rec.Events()
+	script, err := record.ToScript(events, opt)
 	if err != nil {
+		engineLog().Warn("recording could not become a script", "events", len(events), "err", err)
 		return "", err
 	}
+	engineLog().Info("recording stopped", "events", len(events), "steps", len(script.Steps))
 	b, err := script.Marshal()
 	if err != nil {
 		return "", err
@@ -177,18 +192,23 @@ func (e *Engine) MatchImage(templatePath string, threshold float64) string {
 	}
 	img, err := e.Capture()
 	if err != nil {
+		engineLog().Warn("match: screenshot failed", "err", err)
 		return (imagematch.Hit{Error: err.Error()}).JSON()
 	}
 	f, err := os.Open(templatePath)
 	if err != nil {
+		engineLog().Warn("match: template not readable", "path", templatePath, "err", err)
 		return (imagematch.Hit{Error: err.Error()}).JSON()
 	}
 	defer f.Close()
 	templ, err := imagematch.DecodePNGFrom(f)
 	if err != nil {
+		engineLog().Warn("match: template not usable", "path", templatePath, "err", err)
 		return (imagematch.Hit{Error: err.Error()}).JSON()
 	}
-	return imagematch.MatchImages(img, templ, threshold).JSON()
+	hit := imagematch.MatchImages(img, templ, threshold)
+	engineLog().Debug("match done", "found", hit.Found, "score", hit.Score)
+	return hit.JSON()
 }
 
 // RandomPointPreview returns JSON [[x,y],...] with n samples inside the disc.

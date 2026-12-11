@@ -9,8 +9,7 @@ import "C"
 
 import (
 	"encoding/json"
-	"image/png"
-	"os"
+	"errors"
 	"sync"
 	"unsafe"
 
@@ -29,24 +28,16 @@ var (
 
 func shared() *engine.Engine {
 	engineOnce.Do(func() {
-		c, err := platform.New()
-		sharedEng = engine.New(c, err)
-		sharedEng.SetHotkeyFactory(platform.NewHotkey)
-		sharedEng.SetInputFactory(platform.NewInputSource)
-		if c != nil {
-			if ov, ovErr := platform.NewClickOverlay(); ovErr == nil {
-				sharedEng.SetOverlay(ov)
-			}
-			if p, pErr := platform.NewScreenPicker(); pErr == nil {
-				sharedEng.SetPicker(p)
-			}
-			if b, bErr := platform.NewBubble(); bErr == nil {
-				sharedEng.SetBubble(b)
-			}
-			if v, vErr := platform.NewVideoRecorder(); vErr == nil {
-				sharedEng.SetVideoRecorder(v)
-			}
-		}
+		ffiLog().Info("starting engine", "backend", platform.Name())
+		sharedEng = buildEngine(factories{
+			clicker: platform.New,
+			hotkey:  platform.NewHotkey,
+			input:   platform.NewInputSource,
+			overlay: platform.NewClickOverlay,
+			picker:  platform.NewScreenPicker,
+			bubble:  platform.NewBubble,
+			video:   platform.NewVideoRecorder,
+		})
 	})
 	return sharedEng
 }
@@ -71,6 +62,7 @@ func CS_Version() *C.char {
 func CS_SampleScript() *C.char {
 	b, err := core.NewSample().Marshal()
 	if err != nil {
+		ffiLog().Error("sample script could not be built", "err", err)
 		return cString("")
 	}
 	return cString(string(b))
@@ -79,25 +71,20 @@ func CS_SampleScript() *C.char {
 //export CS_Validate
 func CS_Validate(json *C.char) *C.char {
 	s, err := core.Unmarshal([]byte(goString(json)))
-	if err != nil {
-		return cString(err.Error())
+	if err == nil {
+		err = s.Validate()
 	}
-	if err := s.Validate(); err != nil {
-		return cString(err.Error())
-	}
-	return cString("")
+	return cString(errText("validate", err))
 }
 
 //export CS_Start
 func CS_Start(json *C.char) *C.char {
-	if err := shared().Start(goString(json)); err != nil {
-		return cString(err.Error())
-	}
-	return cString("")
+	return cString(errText("start", shared().Start(goString(json))))
 }
 
 //export CS_Stop
 func CS_Stop() {
+	ffiLog().Info("stop asked")
 	shared().Stop()
 }
 
@@ -150,43 +137,30 @@ func CS_Backend() *C.char {
 func CS_CaptureScreenPNG(path *C.char) *C.char {
 	p := goString(path)
 	if p == "" {
-		return cString("empty path")
+		return cString(errText("capture", errors.New("empty path")))
 	}
 	img, err := shared().Capture()
-	if err != nil {
-		return cString(err.Error())
+	if err == nil {
+		err = writePNG(p, img)
 	}
-	f, err := os.Create(p)
-	if err != nil {
-		return cString(err.Error())
-	}
-	encErr := png.Encode(f, img)
-	closeErr := f.Close()
-	if encErr != nil {
-		return cString(encErr.Error())
-	}
-	if closeErr != nil {
-		return cString(closeErr.Error())
-	}
-	return cString("")
+	return cString(errText("capture", err))
 }
 
 //export CS_EmergencyStop
 func CS_EmergencyStop() {
+	ffiLog().Warn("emergency stop asked")
 	shared().EmergencyStop()
 }
 
 //export CS_SetHotkey
 func CS_SetHotkey(name *C.char) *C.char {
-	if err := shared().SetHotkey(goString(name)); err != nil {
-		return cString(err.Error())
-	}
-	return cString("")
+	return cString(errText("set hotkey", shared().SetHotkey(goString(name))))
 }
 
 //export CS_StartRecording
 func CS_StartRecording() *C.char {
 	if err := shared().StartRecording(); err != nil {
+		errText("start recording", err)
 		return cString(jsonErr(err))
 	}
 	return cString(`{"ok":true}`)
@@ -196,6 +170,7 @@ func CS_StartRecording() *C.char {
 func CS_StopRecording() *C.char {
 	s, err := shared().StopRecording()
 	if err != nil {
+		errText("stop recording", err)
 		return cString(jsonErr(err))
 	}
 	return cString(s)
@@ -211,6 +186,7 @@ func jsonErr(err error) string {
 		Error string `json:"error"`
 	}{Error: err.Error()})
 	if mErr != nil {
+		ffiLog().Error("error text could not be encoded", "err", mErr)
 		return `{"error":"unknown"}`
 	}
 	return string(b)
@@ -249,10 +225,7 @@ func main() {}
 //
 //export CS_StartPick
 func CS_StartPick(mode *C.char) *C.char {
-	if err := shared().StartPick(core.PickMode(goString(mode))); err != nil {
-		return cString(err.Error())
-	}
-	return cString("")
+	return cString(errText("start pick", shared().StartPick(core.PickMode(goString(mode)))))
 }
 
 // CS_HasScreenPicker returns 1 when the native on-screen picker exists.
@@ -298,10 +271,7 @@ func CS_HasVideoRecorder() C.int {
 //
 //export CS_StartScreenRecording
 func CS_StartScreenRecording(videoPath *C.char) *C.char {
-	if err := shared().StartScreenRecording(goString(videoPath)); err != nil {
-		return cString(err.Error())
-	}
-	return cString("")
+	return cString(errText("start screen recording", shared().StartScreenRecording(goString(videoPath))))
 }
 
 // CS_StopScreenRecording returns JSON {video, note, clicks:[{x,y,button,at_ms,hold_ms}], error}.
@@ -315,10 +285,7 @@ func CS_StopScreenRecording() *C.char {
 //
 //export CS_VideoFrame
 func CS_VideoFrame(video *C.char, atMs C.longlong, out *C.char, width C.int) *C.char {
-	if err := platform.VideoFrame(goString(video), int64(atMs), goString(out), int(width)); err != nil {
-		return cString(err.Error())
-	}
-	return cString("")
+	return cString(errText("video frame", platform.VideoFrame(goString(video), int64(atMs), goString(out), int(width))))
 }
 
 // CS_ClicksToScript turns reviewed clicks JSON into script JSON. On failure
@@ -328,7 +295,7 @@ func CS_VideoFrame(video *C.char, atMs C.longlong, out *C.char, width C.int) *C.
 func CS_ClicksToScript(clicks, name *C.char) *C.char {
 	s, err := engine.ClicksToScript(goString(clicks), goString(name))
 	if err != nil {
-		return cString("error: " + err.Error())
+		return cString("error: " + errText("clicks to script", err))
 	}
 	return cString(s)
 }

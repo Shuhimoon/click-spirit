@@ -143,7 +143,8 @@ class ChannelClickEngine implements ClickEngine {
     try {
       jsonDecode(raw);
       return raw;
-    } catch (_) {
+    } catch (e) {
+      AppLog.w(_tag, '比對結果不是 JSON：$raw', e);
       return matchErrorJson(raw);
     }
   }

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import '../model/recording.dart';
 import '../model/script.dart';
+import '../util/app_log.dart';
 
 export '../model/recording.dart';
 
@@ -148,7 +149,10 @@ class MatchHit {
           error: err == null ? '' : err.toString(),
         );
       }
-    } catch (_) {}
+      AppLog.w('Match', '比對結果不是物件：$raw');
+    } catch (e) {
+      AppLog.w('Match', '比對結果不是 JSON：$raw', e);
+    }
     return MatchHit(found: false, x: 0, y: 0, score: 0, error: raw.isEmpty ? '沒有回應' : raw);
   }
 
@@ -178,6 +182,8 @@ String? payloadError(String raw) {
       return null;
     }
   } catch (_) {
+    // A plain string reply is the engine's error text.
+    AppLog.d('Payload', '回應不是 JSON，當成錯誤訊息：$trimmed');
     return trimmed;
   }
   return '無法辨識的回應';

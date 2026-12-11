@@ -130,7 +130,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       final name = await widget.engine.backendName();
       if (!mounted) return;
       setState(() => _backend = name);
-    } catch (_) {}
+    } catch (e) {
+      AppLog.w(_tag, '讀不到後端名稱', e);
+    }
   }
 
   Future<void> _loadSettings() async {
@@ -143,7 +145,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       overlay = await widget.engine.hasClickOverlay();
       bubble = await widget.engine.hasBubble();
       video = await widget.engine.hasVideoRecorder();
-    } catch (_) {}
+    } catch (e) {
+      AppLog.w(_tag, '無法查詢浮層、小浮窗或錄影功能，先當作沒有', e);
+    }
     if (!mounted) return;
     setState(() {
       _settings = settings;
@@ -159,7 +163,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Future<void> _saveSettings(AppSettings next) async {
     setState(() => _settings = next);
-    await _store.save(next);
+    try {
+      await _store.save(next);
+    } catch (e, st) {
+      AppLog.e(_tag, '設定存檔失敗', e, st);
+      if (mounted) setState(() => _status = '設定沒有存起來，下次開啟會恢復原狀：$e');
+    }
   }
 
   Future<void> _setShowClicks(bool on) async {
@@ -241,7 +250,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Future<void> _deleteFromLibrary(LibraryEntry entry) async {
     AppLog.d(_tag, '從腳本庫刪除：${entry.id}');
-    await _library.delete(entry.id);
+    try {
+      await _library.delete(entry.id);
+    } catch (e, st) {
+      AppLog.e(_tag, '刪除腳本失敗：${entry.id}', e, st);
+      await _refreshLibrary();
+      if (mounted) setState(() => _status = '無法刪除「${entry.name}」：$e');
+      return;
+    }
     if (_settings.defaultScript == entry.id) await _saveSettings(_settings.copyWith(defaultScript: ''));
     await _refreshLibrary();
     if (!mounted) return;
@@ -297,7 +313,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         final dir = Directory('$base${Platform.pathSeparator}click-spirit-recordings');
         await dir.create(recursive: true);
         path = '${dir.path}${Platform.pathSeparator}錄影-$stamp.mp4';
-      } catch (_) {}
+      } catch (e) {
+        // Without a folder the engine still records the click positions.
+        AppLog.w(_tag, '無法建立錄影資料夾，只記錄點擊位置', e);
+      }
     }
     final err = await widget.engine.startScreenRecording(path);
     if (!mounted) return;
@@ -502,7 +521,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (ok && wasOff && _hasBubble && _settings.showBubble) {
         await widget.engine.setBubbleVisible(true);
       }
-    } catch (_) {
+    } catch (e) {
+      AppLog.w(_tag, '查不到無障礙服務狀態，當作未啟用', e);
       if (!mounted) return;
       setState(() => _a11y = false);
     }
@@ -512,7 +532,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     try {
       final dir = await getApplicationDocumentsDirectory();
       return dir.path;
-    } catch (_) {
+    } catch (e) {
+      AppLog.w(_tag, '找不到文件資料夾，檔案對話框從預設位置開始', e);
       return null;
     }
   }

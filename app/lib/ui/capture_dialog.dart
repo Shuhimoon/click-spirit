@@ -3,12 +3,15 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import '../util/app_log.dart';
 import 'capture_mapping.dart';
 import 'glass.dart';
 import 'markers.dart';
 import 'theme.dart';
 
 enum CapturePickMode { point, circle, rect }
+
+const _tag = 'CaptureDialog';
 
 /// Pixel result from the full-screen capture view.
 class CaptureSelection {
@@ -128,7 +131,14 @@ class _CaptureScreenPageState extends State<CaptureScreenPage> {
       _cx.text = '${init.cx}';
       _cy.text = '${init.cy}';
       _r.text = '${init.r}';
+      if (init.mode == CapturePickMode.rect) {
+        _rx.text = '${init.rectX}';
+        _ry.text = '${init.rectY}';
+        _rw.text = '${init.rectW}';
+        _rh.text = '${init.rectH}';
+      }
     }
+    AppLog.d(_tag, 'open ${widget.mode.name} with ${widget.pngBytes.length} bytes, step ${widget.number}');
     _decode();
   }
 
@@ -141,11 +151,13 @@ class _CaptureScreenPageState extends State<CaptureScreenPage> {
         frame.image.dispose();
         return;
       }
+      AppLog.d(_tag, 'screenshot ${frame.image.width}x${frame.image.height}');
       setState(() {
         _image = frame.image;
         _imageSize = Size(frame.image.width.toDouble(), frame.image.height.toDouble());
       });
     } catch (e) {
+      AppLog.w(_tag, 'screenshot could not be decoded', e);
       if (!mounted) return;
       setState(() => _error = '無法解碼截圖：$e');
     }
@@ -229,18 +241,20 @@ class _CaptureScreenPageState extends State<CaptureScreenPage> {
         final x = int.tryParse(_x.text.trim());
         final y = int.tryParse(_y.text.trim());
         if (x == null || y == null || x < 0 || y < 0) {
-          setState(() => _formError = 'X、Y 必須是大於等於 0 的整數');
+          _refuse('X、Y 必須是大於等於 0 的整數');
           return;
         }
+        AppLog.i(_tag, 'picked point $x, $y');
         Navigator.of(context).pop(CaptureSelection.point(x, y));
       case CapturePickMode.circle:
         final cx = int.tryParse(_cx.text.trim());
         final cy = int.tryParse(_cy.text.trim());
         final r = int.tryParse(_r.text.trim());
         if (cx == null || cy == null || r == null || cx < 0 || cy < 0 || r < 0) {
-          setState(() => _formError = '圓心與半徑必須是大於等於 0 的整數');
+          _refuse('圓心與半徑必須是大於等於 0 的整數');
           return;
         }
+        AppLog.i(_tag, 'picked circle $cx, $cy r=$r');
         Navigator.of(context).pop(CaptureSelection.circle(cx, cy, r));
       case CapturePickMode.rect:
         final x = int.tryParse(_rx.text.trim());
@@ -248,11 +262,17 @@ class _CaptureScreenPageState extends State<CaptureScreenPage> {
         final w = int.tryParse(_rw.text.trim());
         final h = int.tryParse(_rh.text.trim());
         if (x == null || y == null || w == null || h == null || x < 0 || y < 0 || w < 1 || h < 1) {
-          setState(() => _formError = '請拖曳矩形，或輸入大於 0 的寬高');
+          _refuse('請拖曳矩形，或輸入大於 0 的寬高');
           return;
         }
+        AppLog.i(_tag, 'picked rect $x, $y ${w}x$h');
         Navigator.of(context).pop(CaptureSelection.rect(x, y, w, h));
     }
+  }
+
+  void _refuse(String message) {
+    AppLog.i(_tag, 'confirm refused: $message');
+    setState(() => _formError = message);
   }
 
   @override
@@ -271,6 +291,11 @@ class _CaptureScreenPageState extends State<CaptureScreenPage> {
                   final viewport = Size(constraints.maxWidth, constraints.maxHeight);
                   _viewport = viewport;
                   if (image == null || imageSize == null) {
+                    if (_error != null) {
+                      return const Center(
+                        child: Icon(Icons.broken_image_outlined, size: 48, color: Color(0x99FFFFFF)),
+                      );
+                    }
                     return const Center(child: CircularProgressIndicator());
                   }
                   final fit = containFit(viewport, imageSize);

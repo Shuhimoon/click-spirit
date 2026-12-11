@@ -1,5 +1,6 @@
 package com.clickspirit.click_spirit
 
+import android.util.Log
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -19,6 +20,8 @@ import kotlin.math.min
  * Coordinates passed to [addRipple] are screen pixels (the same ones the
  * gesture used). The view subtracts its own on-screen offset before drawing.
  */
+private const val TAG = "ClickSpiritOverlay"
+
 class ClickOverlayView(context: Context, private val onIdle: () -> Unit) : View(context) {
     private data class Ripple(val x: Float, val y: Float, val label: String, val start: Long)
 
@@ -55,6 +58,7 @@ class ClickOverlayView(context: Context, private val onIdle: () -> Unit) : View(
 
     /** Must be called on the main thread. */
     fun addRipple(x: Float, y: Float, label: String) {
+        Log.d(TAG, "click mark at ($x,$y) $label")
         ripples.add(Ripple(x, y, label, SystemClock.uptimeMillis()))
         while (ripples.size > MAX_RIPPLES) ripples.removeAt(0)
         postInvalidateOnAnimation()
@@ -87,6 +91,7 @@ class ClickOverlayView(context: Context, private val onIdle: () -> Unit) : View(
      * Main thread only.
      */
     fun setCountdown(seconds: Int) {
+        Log.d(TAG, "countdown $seconds")
         countdown = seconds
         countdownUntil = if (seconds > 0) SystemClock.uptimeMillis() + COUNTDOWN_HOLD_MS else 0L
         postInvalidateOnAnimation()
