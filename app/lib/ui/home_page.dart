@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
-import 'dart:ui';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart' hide Step;
@@ -10,14 +9,21 @@ import 'package:path_provider/path_provider.dart';
 
 import '../engine/click_engine.dart';
 import '../model/app_settings.dart';
+import '../model/run_settings.dart';
 import '../model/script.dart';
 import '../model/script_library.dart';
 import 'glass.dart';
+import 'home/action_bar.dart';
+import 'home/status_pill.dart';
+import 'library_page.dart';
+import 'log_sheet.dart';
 import 'markers.dart';
+import 'settings_page.dart';
 import 'step_dialog.dart';
 import 'step_list.dart';
 import 'theme.dart';
 import 'video_review_page.dart';
+import '../util/app_log.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({
@@ -74,7 +80,22 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   bool _logOpen = true;
   bool _sawEmergency = false;
   bool? _a11y;
-  String _status = '就緒';
+  String _statusText = '就緒';
+
+  /// The status line. Every change is logged: problems as warnings, the rest
+  /// as info, so the log tells what happened without the screen.
+  String get _status => _statusText;
+  set _status(String value) {
+    if (value == _statusText) return;
+    _statusText = value;
+    if (isProblemStatus(value)) {
+      AppLog.w(_tag, '狀態：$value');
+    } else {
+      AppLog.i(_tag, '狀態：$value');
+    }
+  }
+
+  static const _tag = 'home';
   String _backend = '';
   int _captureGen = 0;
   late final SettingsStore _store = widget.settings ?? FileSettingsStore();
@@ -104,14 +125,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _loadBackend() async {
+    AppLog.d(_tag, '載入後端名稱');
     try {
       final name = await widget.engine.backendName();
       if (!mounted) return;
       setState(() => _backend = name);
-    } catch (_) {}
+    } catch (e) {
+      AppLog.w(_tag, '讀不到後端名稱', e);
+    }
   }
 
   Future<void> _loadSettings() async {
+    AppLog.d(_tag, '載入設定');
     final settings = await _store.load();
     var overlay = false;
     var bubble = false;
@@ -120,7 +145,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       overlay = await widget.engine.hasClickOverlay();
       bubble = await widget.engine.hasBubble();
       video = await widget.engine.hasVideoRecorder();
-    } catch (_) {}
+    } catch (e) {
+      AppLog.w(_tag, '無法查詢浮層、小浮窗或錄影功能，先當作沒有', e);
+    }
     if (!mounted) return;
     setState(() {
       _settings = settings;
@@ -136,10 +163,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Future<void> _saveSettings(AppSettings next) async {
     setState(() => _settings = next);
-    await _store.save(next);
+    try {
+      await _store.save(next);
+    } catch (e, st) {
+      AppLog.e(_tag, '設定存檔失敗', e, st);
+      if (mounted) setState(() => _status = '設定沒有存起來，下次開啟會恢復原狀：$e');
+    }
   }
 
   Future<void> _setShowClicks(bool on) async {
+    AppLog.d(_tag, '顯示點擊位置 → $on');
     setState(() {
       _showClicks = on;
       if (!on) _lastClick = null;
@@ -149,31 +182,53 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _setShowBubble(bool on) async {
+    AppLog.d(_tag, '顯示小浮窗 → $on');
     await widget.engine.setBubbleVisible(on);
     await _saveSettings(_settings.copyWith(showBubble: on));
     if (!mounted) return;
-    setState(() => _status = on ? '小浮窗已顯示' : '小浮窗已隱藏');
+    setState(() {
+      if (on && widget.enableAccessibility && _a11y != true) {
+        _status = '小浮窗會在啟用無障礙服務後出現';
+      } else {
+        _status = on ? '小浮窗已顯示' : '小浮窗已隱藏';
+      }
+    });
   }
 
   Future<void> _refreshLibrary() async {
+    AppLog.d(_tag, '重新讀取腳本庫');
     final list = await _library.list();
     if (!mounted) return;
     setState(() => _entries = list);
   }
 
   Future<String?> _saveToLibrary(Script script, {String? status}) async {
+    AppLog.d(_tag, '存入腳本庫：${script.name}（${script.steps.length} 步）');
     try {
       final id = await _library.save(script);
       await _refreshLibrary();
       if (mounted && status != null) setState(() => _status = status);
       return id;
-    } catch (e) {
+    } catch (e, st) {
+      AppLog.e(_tag, '存入腳本庫失敗', e, st);
       if (mounted) setState(() => _status = '無法存入腳本庫：$e');
       return null;
     }
   }
 
+  /// Saves the editor's script to the library after checking the fields.
+  Future<String?> _saveCurrentToLibrary() async {
+    final problem = _settingsProblem();
+    if (problem != null) {
+      setState(() => _status = '無法存入腳本庫：$problem');
+      return null;
+    }
+    final script = _current();
+    return _saveToLibrary(script, status: '已存入腳本庫：${script.name}');
+  }
+
   Future<void> _openFromLibrary(LibraryEntry entry) async {
+    AppLog.d(_tag, '從腳本庫開啟：${entry.id}');
     final script = await _library.load(entry.id);
     if (!mounted) return;
     setState(() {
@@ -187,13 +242,22 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _setDefault(LibraryEntry entry) async {
+    AppLog.d(_tag, '設為預設腳本：${entry.id}');
     await _saveSettings(_settings.copyWith(defaultScript: entry.id));
     if (!mounted) return;
     setState(() => _status = '預設腳本：${entry.name}（小浮窗的「開始腳本」會執行它）');
   }
 
   Future<void> _deleteFromLibrary(LibraryEntry entry) async {
-    await _library.delete(entry.id);
+    AppLog.d(_tag, '從腳本庫刪除：${entry.id}');
+    try {
+      await _library.delete(entry.id);
+    } catch (e, st) {
+      AppLog.e(_tag, '刪除腳本失敗：${entry.id}', e, st);
+      await _refreshLibrary();
+      if (mounted) setState(() => _status = '無法刪除「${entry.name}」：$e');
+      return;
+    }
     if (_settings.defaultScript == entry.id) await _saveSettings(_settings.copyWith(defaultScript: ''));
     await _refreshLibrary();
     if (!mounted) return;
@@ -202,6 +266,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   /// Floating bubble buttons (also used by tests through `bubble` events).
   Future<void> _onBubble(String action) async {
+    AppLog.d(_tag, '小浮窗按鈕：$action');
     switch (action) {
       case 'record':
         if (_recording) {
@@ -219,6 +284,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   /// 開始腳本 from the bubble: loads the default script and starts it (with
   /// its start delay).
   Future<void> _runDefault() async {
+    AppLog.d(_tag, '執行預設腳本：${_settings.defaultScript}');
     if (_running || _recording || _screenRecording) return;
     final id = _settings.defaultScript;
     if (id.isEmpty) {
@@ -236,6 +302,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _startVideo() async {
+    AppLog.d(_tag, '開始錄影轉腳本');
     final now = DateTime.now();
     String two(int v) => v.toString().padLeft(2, '0');
     final stamp = '${now.year}${two(now.month)}${two(now.day)}-${two(now.hour)}${two(now.minute)}${two(now.second)}';
@@ -246,7 +313,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         final dir = Directory('$base${Platform.pathSeparator}click-spirit-recordings');
         await dir.create(recursive: true);
         path = '${dir.path}${Platform.pathSeparator}錄影-$stamp.mp4';
-      } catch (_) {}
+      } catch (e) {
+        // Without a folder the engine still records the click positions.
+        AppLog.w(_tag, '無法建立錄影資料夾，只記錄點擊位置', e);
+      }
     }
     final err = await widget.engine.startScreenRecording(path);
     if (!mounted) return;
@@ -262,6 +332,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _stopVideo() async {
+    AppLog.d(_tag, '停止錄影轉腳本');
     final stoppedAt = DateTime.now();
     final raw = await widget.engine.stopScreenRecording();
     if (!mounted) return;
@@ -314,6 +385,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   void _apply(Script script) {
+    AppLog.d(_tag, '套用腳本：${script.name}（${script.steps.length} 步）');
     _name.text = script.name;
     _repeat.text = '${script.repeat}';
     _defaultInterval.text = '${script.defaultIntervalMs}';
@@ -346,7 +418,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     return int.tryParse(controller.text.trim()) ?? 0;
   }
 
+  /// First problem in the run settings fields, or null. Shown in the status
+  /// line so a blank or mistyped field never becomes "repeat forever, 0 ms".
+  String? _settingsProblem() => checkRunSettings(
+        repeat: _repeat.text,
+        defaultInterval: _defaultInterval.text,
+        loopInterval: _loopInterval.text,
+        startDelay: _startDelay.text,
+      );
+
   void _onEvent(EngineEvent ev) {
+    AppLog.d(_tag, '引擎事件：${ev.kind} 迴圈 ${ev.loop} 步驟 ${ev.step} ${ev.message}');
     if (!mounted) return;
     setState(() {
       _log.add(ev);
@@ -427,12 +509,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _refreshA11y() async {
+    AppLog.d(_tag, '讀取無障礙服務狀態');
     if (!widget.enableAccessibility) return;
     try {
       final ok = await widget.engine.accessibilityTrusted();
       if (!mounted) return;
+      final wasOff = _a11y != true;
       setState(() => _a11y = ok);
-    } catch (_) {
+      // The bubble needs the accessibility service: show it once the user
+      // has turned the service on (it may have been off at launch).
+      if (ok && wasOff && _hasBubble && _settings.showBubble) {
+        await widget.engine.setBubbleVisible(true);
+      }
+    } catch (e) {
+      AppLog.w(_tag, '查不到無障礙服務狀態，當作未啟用', e);
       if (!mounted) return;
       setState(() => _a11y = false);
     }
@@ -442,12 +532,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     try {
       final dir = await getApplicationDocumentsDirectory();
       return dir.path;
-    } catch (_) {
+    } catch (e) {
+      AppLog.w(_tag, '找不到文件資料夾，檔案對話框從預設位置開始', e);
       return null;
     }
   }
 
   Future<void> _open() async {
+    AppLog.d(_tag, '從檔案開啟腳本');
     final initial = await _documentsDir();
     if (!mounted) return;
     final file = await openFile(
@@ -465,13 +557,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         _apply(script);
         _status = '已開啟 ${file.name}';
       });
-    } catch (e) {
+    } catch (e, st) {
+      AppLog.e(_tag, '開啟腳本檔案失敗', e, st);
       if (!mounted) return;
       setState(() => _status = '無法開啟：$e');
     }
   }
 
   Future<void> _save() async {
+    AppLog.d(_tag, '儲存腳本成檔案');
+    final problem = _settingsProblem();
+    if (problem != null) {
+      setState(() => _status = '無法儲存：$problem');
+      return;
+    }
     final script = _current();
     final initial = await _documentsDir();
     if (!mounted) return;
@@ -491,7 +590,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       await out.saveTo(loc.path);
       if (!mounted) return;
       setState(() => _status = '已儲存 ${loc.path}');
-    } catch (e) {
+    } catch (e, st) {
+      AppLog.e(_tag, '儲存腳本檔案失敗', e, st);
       if (!mounted) return;
       setState(() => _status = '無法儲存：$e');
     }
@@ -504,6 +604,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _add() async {
+    AppLog.d(_tag, '新增步驟');
     final step = await showStepEditor(
       context,
       engine: widget.engine,
@@ -515,6 +616,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _edit(int index) async {
+    AppLog.d(_tag, '編輯步驟 ${index + 1}');
     final step = await showStepEditor(
       context,
       initial: _rows[index].step,
@@ -527,6 +629,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   void _delete(int index) {
+    AppLog.d(_tag, '刪除步驟 ${index + 1}');
     setState(() {
       _rows.removeAt(index);
       if (_selected != null) {
@@ -547,10 +650,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   void _duplicate(int index) {
+    AppLog.d(_tag, '複製步驟 ${index + 1}');
     setState(() => _rows.insert(index + 1, StepRow(_rows[index].step.copy())));
   }
 
   void _reorder(int oldIndex, int newIndex) {
+    AppLog.d(_tag, '移動步驟 ${oldIndex + 1} → ${newIndex + 1}');
     setState(() {
       final row = _rows.removeAt(oldIndex);
       _rows.insert(newIndex, row);
@@ -560,6 +665,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _start() async {
+    AppLog.d(_tag, '開始：${_rows.length} 步');
+    final problem = _settingsProblem();
+    if (problem != null) {
+      AppLog.w(_tag, '設定有誤，不開始：$problem');
+      setState(() => _status = problem);
+      return;
+    }
     final script = _current();
     final raw = jsonEncode(script.toJson());
     final invalid = await widget.engine.validate(raw);
@@ -589,6 +701,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _stop() async {
+    AppLog.d(_tag, '停止');
     await widget.engine.stop();
     if (!mounted) return;
     setState(() {
@@ -601,6 +714,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _emergency() async {
+    AppLog.d(_tag, '緊急停止');
     await widget.engine.emergencyStop();
     if (!mounted) return;
     setState(() {
@@ -612,6 +726,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _startRecording() async {
+    AppLog.d(_tag, '開始錄製');
     final raw = await widget.engine.startRecording();
     if (!mounted) return;
     final err = payloadError(raw);
@@ -627,6 +742,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _stopRecording() async {
+    AppLog.d(_tag, '停止錄製');
     final raw = await widget.engine.stopRecording();
     if (!mounted) return;
     final err = payloadError(raw);
@@ -657,7 +773,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       });
       // Every recording becomes a new script in the 腳本庫.
       await _saveToLibrary(_current(), status: '已錄製並存入腳本庫：$name');
-    } catch (e) {
+    } catch (e, st) {
+      AppLog.e(_tag, '錄製結果無法解析', e, st);
       setState(() {
         _recording = false;
         _status = '錄製結果無法解析：$e';
@@ -666,6 +783,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _capture() async {
+    AppLog.d(_tag, '擷取座標');
     final gen = ++_captureGen;
     for (var sec = 3; sec >= 1; sec--) {
       if (!mounted || gen != _captureGen) return;
@@ -699,65 +817,27 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _openA11y() async {
+    AppLog.d(_tag, '開啟無障礙設定');
     await widget.engine.openAccessibilitySettings();
     await _refreshA11y();
   }
 
   @override
   Widget build(BuildContext context) {
-    final dark = ClickSpiritColors.isDark(context);
-    final barColor = dark ? Colors.black.withValues(alpha: 0.28) : Colors.white.withValues(alpha: 0.46);
-    final hairline = dark ? Colors.white.withValues(alpha: 0.10) : Colors.black.withValues(alpha: 0.06);
+    final wide = MediaQuery.sizeOf(context).width >= 700;
     return GlassBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
-        extendBodyBehindAppBar: true,
-        appBar: PreferredSize(
-          preferredSize: const Size.fromHeight(64),
-          child: ClipRect(
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: barColor,
-                  border: Border(bottom: BorderSide(color: hairline)),
-                ),
-                child: AppBar(
-                  forceMaterialTransparency: true,
-                  title: const Text('點擊精靈'),
-                  actions: [
-                    IconButton(
-                      tooltip: '開啟',
-                      onPressed: _open,
-                      icon: const Icon(Icons.folder_open_outlined),
-                    ),
-                    IconButton(
-                      tooltip: '儲存',
-                      onPressed: _save,
-                      icon: const Icon(Icons.save_outlined),
-                    ),
-                    IconButton(
-                      tooltip: '新增步驟',
-                      onPressed: _running ? null : _add,
-                      icon: const Icon(Icons.add),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
+        appBar: wide ? _wideAppBar() : _phoneAppBar(),
         body: LayoutBuilder(
           builder: (context, constraints) {
-            final wide = constraints.maxWidth >= 700;
-            final pad = wide ? 24.0 : 20.0;
-            // extendBodyBehindAppBar already includes the bar in padding.top.
-            final top = MediaQuery.paddingOf(context).top + 12;
+            final pad = wide ? 24.0 : 16.0;
+            final bottom = MediaQuery.paddingOf(context).bottom + (wide ? 16 : 12);
             return Padding(
-              padding: EdgeInsets.fromLTRB(pad, top, pad, 16),
+              padding: EdgeInsets.fromLTRB(pad, wide ? 12 : 4, pad, bottom),
               child: Stack(
                 children: [
-                  Positioned.fill(child: wide ? _wideLayout() : _narrowLayout()),
+                  Positioned.fill(child: wide ? _wideLayout() : _phoneLayout()),
                   if (_countdown != null) Positioned.fill(child: _countdownCard(_countdown!)),
                 ],
               ),
@@ -765,6 +845,70 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           },
         ),
       ),
+    );
+  }
+
+  PreferredSizeWidget _wideAppBar() {
+    return AppBar(
+      forceMaterialTransparency: true,
+      title: const Text('點擊精靈'),
+      actions: [
+        IconButton(tooltip: '開啟', onPressed: _open, icon: const Icon(Icons.folder_open_rounded)),
+        IconButton(tooltip: '儲存', onPressed: _save, icon: const Icon(Icons.save_rounded)),
+        IconButton(
+          tooltip: '新增步驟',
+          onPressed: _running ? null : _add,
+          icon: const Icon(Icons.add_rounded),
+        ),
+        const SizedBox(width: 8),
+      ],
+    );
+  }
+
+  PreferredSizeWidget _phoneAppBar() {
+    final secondary = ClickSpiritColors.secondary(context);
+    Widget round(String tooltip, IconData icon, VoidCallback onPressed) {
+      return Padding(
+        padding: const EdgeInsets.only(left: 8),
+        child: IconButton.filledTonal(
+          tooltip: tooltip,
+          onPressed: onPressed,
+          style: IconButton.styleFrom(
+            backgroundColor: ClickSpiritColors.card(context).withValues(alpha: 0.9),
+            foregroundColor: ClickSpiritColors.accent,
+            fixedSize: const Size(46, 46),
+          ),
+          icon: Icon(icon),
+        ),
+      );
+    }
+
+    return AppBar(
+      forceMaterialTransparency: true,
+      toolbarHeight: 68,
+      titleSpacing: 20,
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: _name,
+            builder: (context, value, _) => Text(
+              value.text.isEmpty ? '未命名腳本' : value.text,
+              key: const Key('phone-script-name'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: secondary),
+            ),
+          ),
+          const Text('點擊精靈', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, letterSpacing: -0.4)),
+        ],
+      ),
+      actions: [
+        round('腳本庫', Icons.library_books_rounded, _openLibraryPage),
+        round('設定', Icons.tune_rounded, _openSettingsPage),
+        const SizedBox(width: 16),
+      ],
     );
   }
 
@@ -792,36 +936,211 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  Widget _narrowLayout() {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final headerMax = (constraints.maxHeight * 0.46).clamp(160.0, 300.0);
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SizedBox(
-              height: headerMax,
-              child: SingleChildScrollView(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _statusCard(),
-                    const SizedBox(height: 12),
-                    _settingsFields(),
-                    const SizedBox(height: 12),
-                    _controlBar(),
-                  ],
-                ),
+  /// Phones: status, the step list and a bottom bar with 開始 that never
+  /// scrolls away. Settings and 腳本庫 open as their own pages.
+  Widget _phoneLayout() {
+    final secondary = ClickSpiritColors.secondary(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        StatusPill(
+          status: _status,
+          color: _statusColor(),
+          a11y: _a11y,
+          showA11y: widget.enableAccessibility,
+          onOpenA11y: _openA11y,
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(6, 16, 6, 4),
+          child: Row(
+            children: [
+              Text(
+                '步驟',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: ClickSpiritColors.label(context)),
               ),
+              const SizedBox(width: 8),
+              _countBadge(),
+              const Spacer(),
+              if (_rows.length > 1) Text('長按可拖曳排序', style: TextStyle(fontSize: 12, color: secondary)),
+            ],
+          ),
+        ),
+        Expanded(
+          child: StepList(
+            rows: _rows,
+            selected: _selected,
+            activeIndex: _activeStep,
+            activeRepetition: _activeRepetition,
+            onSelect: (index) => setState(() => _selected = index),
+            onEdit: _edit,
+            onDelete: _delete,
+            onDuplicate: _duplicate,
+            onReorder: _reorder,
+            tapToEdit: !widget.enableCursorCapture,
+            footer: _addStepButton(),
+          ),
+        ),
+        const SizedBox(height: 8),
+        ActionBar(
+          running: _running,
+          recording: _recording,
+          busy: _recording || _screenRecording,
+          onStart: _start,
+          onStop: _stop,
+          onToggleRecord: _recording ? _stopRecording : _startRecording,
+          onMore: _openMore,
+        ),
+      ],
+    );
+  }
+
+  Widget _addStepButton() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: OutlinedButton.icon(
+        key: const Key('add-step'),
+        onPressed: _running ? null : _add,
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size.fromHeight(52),
+          shape: const StadiumBorder(),
+          side: BorderSide(color: ClickSpiritColors.accent.withValues(alpha: 0.45), width: 1.5),
+          foregroundColor: ClickSpiritColors.accent,
+        ),
+        icon: const Icon(Icons.add_rounded),
+        label: const Text('新增步驟', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+      ),
+    );
+  }
+
+  Widget _countBadge() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
+      decoration: BoxDecoration(
+        color: ClickSpiritColors.accent.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        '${_rows.length}',
+        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, height: 1.2, color: ClickSpiritColors.accent),
+      ),
+    );
+  }
+
+  ScriptSettingsFields _fields({List<Widget> extra = const []}) {
+    return ScriptSettingsFields(
+      name: _name,
+      repeat: _repeat,
+      defaultInterval: _defaultInterval,
+      loopInterval: _loopInterval,
+      startDelay: _startDelay,
+      hotkey: _hotkey,
+      showHotkey: !widget.enableAccessibility,
+      extra: extra,
+    );
+  }
+
+  Future<void> _openSettingsPage() async {
+    AppLog.d(_tag, '開啟設定頁');
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (context) => SettingsPage(
+        fields: _fields(),
+        showClicks: _showClicks,
+        hasOverlay: _hasOverlay,
+        onShowClicks: _setShowClicks,
+        showBubble: _settings.showBubble,
+        hasBubble: _hasBubble,
+        onShowBubble: _setShowBubble,
+        backend: _backend,
+        a11y: _a11y,
+        onOpenA11y: widget.enableAccessibility ? _openA11y : null,
+      ),
+    ));
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _openLibraryPage() async {
+    AppLog.d(_tag, '開啟腳本庫頁');
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (context) => LibraryPage(
+        library: _library,
+        defaultId: _settings.defaultScript,
+        canOpen: !_running,
+        onOpen: _openFromLibrary,
+        onSetDefault: _setDefault,
+        onDelete: _deleteFromLibrary,
+        onSaveCurrent: () async {
+          await _saveCurrentToLibrary();
+        },
+        onOpenFile: _open,
+        onSaveFile: _save,
+      ),
+    ));
+  }
+
+  /// ⋯ on the phone bar: actions that are used less often.
+  Future<void> _openMore() async {
+    AppLog.d(_tag, '開啟更多選單');
+    final busy = _running || _recording;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: ClickSpiritColors.card(context),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(ClickSpiritRadius.dialog)),
+      ),
+      builder: (context) {
+        Widget item(String value, IconData icon, String label, {bool enabled = true, Color? color}) {
+          final c = color ?? ClickSpiritColors.accent;
+          return ListTile(
+            key: Key('more-$value'),
+            enabled: enabled,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(ClickSpiritRadius.field)),
+            leading: CircleAvatar(
+              backgroundColor: c.withValues(alpha: 0.14),
+              child: Icon(icon, color: c),
             ),
-            const SizedBox(height: 12),
-            Expanded(child: _stepPanel()),
-            const SizedBox(height: 12),
-            _logPane(),
-          ],
+            title: Text(label, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+            onTap: () => Navigator.of(context).pop(value),
+          );
+        }
+
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                item(
+                  'video',
+                  _screenRecording ? Icons.stop_circle_rounded : Icons.videocam_rounded,
+                  _screenRecording ? '停止錄影' : '錄影轉腳本',
+                  enabled: _screenRecording || !busy,
+                  color: ClickSpiritColors.record,
+                ),
+                if (widget.enableCursorCapture)
+                  item('capture', Icons.my_location_rounded, '擷取座標', enabled: !_screenRecording && !busy),
+                if (!widget.enableAccessibility)
+                  item('emergency', Icons.front_hand_rounded, '緊急停止', color: ClickSpiritColors.danger),
+                item('log', Icons.receipt_long_rounded, '事件紀錄'),
+              ],
+            ),
+          ),
         );
       },
     );
+    if (!mounted) return;
+    AppLog.d(_tag, '更多選單選擇：${action ?? '取消'}');
+    switch (action) {
+      case 'video':
+        await (_screenRecording ? _stopVideo() : _startVideo());
+      case 'capture':
+        await _capture();
+      case 'emergency':
+        await _emergency();
+      case 'log':
+        await showLogSheet(context, _log);
+    }
   }
 
   /// Big glass countdown shown in the middle of the window during the start
@@ -844,7 +1163,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 fontWeight: FontWeight.w700,
                 height: 1.0,
                 letterSpacing: -2,
-                color: ClickSpiritColors.systemBlue,
+                color: ClickSpiritColors.accent,
                 fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
@@ -891,7 +1210,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               ),
             ),
           ],
-          if (Platform.isLinux) ...[
+          if (_backend.contains('uinput')) ...[
             const SizedBox(height: 4),
             Text(
               'Wayland（uinput）需要輸入裝置權限：使用者需加入 input 群組，或設定 udev 規則 KERNEL=="uinput", GROUP="input", MODE="0660"。',
@@ -929,207 +1248,32 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Widget _settingsFields() {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final max = constraints.maxWidth;
-        final columns = max >= 460 ? 2 : 1;
-        const gap = 12.0;
-        final width = columns == 1 ? max : (max - gap) / 2;
-        Widget box(Widget child, {bool full = false}) {
-          return SizedBox(width: full || columns == 1 ? max : width, child: child);
-        }
-
-        return Wrap(
-          spacing: gap,
-          runSpacing: gap,
-          children: [
-            box(
-              GlassTextField(controller: _name, label: '腳本名稱'),
-              full: true,
-            ),
-            box(GlassTextField(
-              controller: _repeat,
-              label: '重複次數（0 代表無限）',
-              keyboardType: TextInputType.number,
-            )),
-            box(GlassTextField(
-              controller: _defaultInterval,
-              label: '預設間隔（毫秒）',
-              keyboardType: TextInputType.number,
-            )),
-            box(GlassTextField(
-              controller: _loopInterval,
-              label: '迴圈間隔（毫秒）',
-              keyboardType: TextInputType.number,
-            )),
-            box(GlassTextField(
-              fieldKey: const Key('start-delay'),
-              controller: _startDelay,
-              label: '幾秒後開始此腳本（0 = 立即）',
-              keyboardType: TextInputType.number,
-            )),
-            box(GlassTextField(controller: _hotkey, label: '緊急停止熱鍵')),
-            box(_showClicksTile(), full: true),
-            box(_bubbleTile(), full: true),
-            box(_libraryCard(), full: true),
-          ],
-        );
-      },
-    );
-  }
-
-  Widget _showClicksTile() {
-    final secondary = ClickSpiritColors.secondary(context);
-    final detail = _hasOverlay ? '執行時在每次點擊處顯示漣漪與步驟編號。浮層在所有視窗上方，不會擋住滑鼠或觸控。' : '此平台目前沒有系統浮層，點擊位置只顯示在本視窗的預覽中。';
-    return Row(
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '顯示點擊位置',
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
-                  height: 1.3,
-                  color: ClickSpiritColors.label(context),
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(detail, style: TextStyle(fontSize: 12, height: 1.35, color: secondary)),
-            ],
-          ),
-        ),
-        const SizedBox(width: 8),
-        Switch(
-          key: const Key('show-clicks-switch'),
+    return _fields(
+      extra: [
+        SwitchTile(
+          switchKey: const Key('show-clicks-switch'),
+          title: '顯示點擊位置',
+          detail: showClicksDetail(_hasOverlay),
           value: _showClicks,
           onChanged: _setShowClicks,
         ),
-      ],
-    );
-  }
-
-  Widget _bubbleTile() {
-    final secondary = ClickSpiritColors.secondary(context);
-    final detail = _hasBubble
-        ? '常駐在所有視窗上方、可拖曳的小圓點；點一下展開：開始錄製（再點停止並存成新腳本）、開始腳本（執行預設腳本）、停止腳本。腳本不會點到它，錄製也不會記錄它。'
-        : '此平台目前沒有小浮窗（Linux X11 與 Android 才有）。';
-    return Row(
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '顯示小浮窗',
-                style: TextStyle(
-                    fontSize: 15, fontWeight: FontWeight.w600, height: 1.3, color: ClickSpiritColors.label(context)),
-              ),
-              const SizedBox(height: 2),
-              Text(detail, style: TextStyle(fontSize: 12, height: 1.35, color: secondary)),
-            ],
-          ),
-        ),
-        const SizedBox(width: 8),
-        Switch(
-          key: const Key('show-bubble-switch'),
+        SwitchTile(
+          switchKey: const Key('show-bubble-switch'),
+          title: '顯示小浮窗',
+          detail: showBubbleDetail(_hasBubble),
           value: _hasBubble && _settings.showBubble,
           onChanged: _hasBubble ? _setShowBubble : null,
         ),
+        LibraryCard(
+          entries: _entries,
+          defaultId: _settings.defaultScript,
+          canOpen: !_running,
+          onSave: () => _saveCurrentToLibrary(),
+          onOpen: _openFromLibrary,
+          onSetDefault: _setDefault,
+          onDelete: _deleteFromLibrary,
+        ),
       ],
-    );
-  }
-
-  /// 腳本庫: saved scripts with 開啟 / 設為預設 / 刪除.
-  Widget _libraryCard() {
-    final secondary = ClickSpiritColors.secondary(context);
-    final label = ClickSpiritColors.label(context);
-    return Container(
-      key: const Key('library-card'),
-      padding: const EdgeInsets.fromLTRB(12, 10, 8, 8),
-      decoration: BoxDecoration(
-        color: ClickSpiritColors.systemBlue.withValues(alpha: 0.05),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text('腳本庫', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: label)),
-              ),
-              TextButton.icon(
-                key: const Key('library-save'),
-                onPressed: () => _saveToLibrary(_current(), status: '已存入腳本庫：${_current().name}'),
-                icon: const Icon(Icons.library_add_outlined, size: 18),
-                label: const Text('存入目前腳本'),
-              ),
-            ],
-          ),
-          if (_entries.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Text('還沒有腳本。錄製的腳本會自動存進來。', style: TextStyle(fontSize: 12, color: secondary)),
-            ),
-          for (final e in _entries) _libraryRow(e),
-        ],
-      ),
-    );
-  }
-
-  Widget _libraryRow(LibraryEntry e) {
-    final isDefault = e.id == _settings.defaultScript;
-    final secondary = ClickSpiritColors.secondary(context);
-    return Padding(
-      key: Key('library-row-${e.name}'),
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Row(
-        children: [
-          Icon(
-            isDefault ? Icons.star_rounded : Icons.description_outlined,
-            size: 18,
-            color: isDefault ? ClickSpiritColors.systemOrange : secondary,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(e.name,
-                    overflow: TextOverflow.ellipsis,
-                    style:
-                        TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: ClickSpiritColors.label(context))),
-                Text(isDefault ? '${e.steps} 步 · 預設' : '${e.steps} 步',
-                    style: TextStyle(fontSize: 11, color: secondary)),
-              ],
-            ),
-          ),
-          IconButton(
-            key: Key('library-open-${e.name}'),
-            tooltip: '開啟',
-            visualDensity: VisualDensity.compact,
-            onPressed: _running ? null : () => _openFromLibrary(e),
-            icon: const Icon(Icons.edit_note_rounded, size: 20),
-          ),
-          IconButton(
-            key: Key('library-default-${e.name}'),
-            tooltip: isDefault ? '已是預設' : '設為預設',
-            visualDensity: VisualDensity.compact,
-            onPressed: isDefault ? null : () => _setDefault(e),
-            icon: Icon(isDefault ? Icons.star_rounded : Icons.star_outline_rounded, size: 20),
-          ),
-          IconButton(
-            key: Key('library-delete-${e.name}'),
-            tooltip: '刪除',
-            visualDensity: VisualDensity.compact,
-            onPressed: () => _deleteFromLibrary(e),
-            icon: const Icon(Icons.delete_outline_rounded, size: 20, color: ClickSpiritColors.systemRed),
-          ),
-        ],
-      ),
     );
   }
 
@@ -1163,7 +1307,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                   decoration: BoxDecoration(
-                    color: ClickSpiritColors.systemBlue.withValues(alpha: 0.12),
+                    color: ClickSpiritColors.accent.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(999),
                   ),
                   child: Text(
@@ -1172,7 +1316,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
                       height: 1.2,
-                      color: ClickSpiritColors.systemBlue,
+                      color: ClickSpiritColors.accent,
                     ),
                   ),
                 ),
@@ -1191,6 +1335,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               onDelete: _delete,
               onDuplicate: _duplicate,
               onReorder: _reorder,
+              tapToEdit: !widget.enableCursorCapture,
             ),
           ),
         ],
@@ -1228,18 +1373,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             variant: GlassButtonVariant.destructive,
           ),
           GlassButton(
-            onPressed: busy ? null : _startRecording,
-            icon: Icons.fiber_manual_record_rounded,
-            label: '開始錄製',
+            key: const Key('record-toggle'),
+            onPressed: _recording ? _stopRecording : (busy ? null : _startRecording),
+            icon: _recording ? Icons.stop_circle_rounded : Icons.fiber_manual_record_rounded,
+            label: _recording ? '停止錄製' : '開始錄製',
             variant: GlassButtonVariant.tinted,
-            color: ClickSpiritColors.systemRed,
-          ),
-          GlassButton(
-            onPressed: _recording ? _stopRecording : null,
-            icon: Icons.stop_circle_outlined,
-            label: '停止錄製',
-            variant: GlassButtonVariant.tinted,
-            color: ClickSpiritColors.systemRed,
+            color: ClickSpiritColors.record,
           ),
           GlassButton(
             key: const Key('video-record'),
@@ -1247,7 +1386,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             icon: _screenRecording ? Icons.stop_circle_outlined : Icons.videocam_outlined,
             label: _screenRecording ? '停止錄影' : '錄影轉腳本',
             variant: GlassButtonVariant.tinted,
-            color: ClickSpiritColors.systemRed,
+            color: ClickSpiritColors.record,
           ),
           if (widget.enableCursorCapture)
             GlassButton(
@@ -1312,16 +1451,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Color _statusColor() {
     final text = _status;
-    if (text.contains('緊急') ||
-        text.contains('無法') ||
-        text.contains('失敗') ||
-        text.contains('錯誤') ||
-        text.contains('驗證')) {
-      return ClickSpiritColors.systemRed;
-    }
-    if (text.startsWith('錄製')) return ClickSpiritColors.systemRed;
-    if (text.startsWith('執行')) return ClickSpiritColors.systemGreen;
-    if (text.startsWith('已')) return ClickSpiritColors.systemBlue;
+    if (isProblemStatus(text)) return ClickSpiritColors.danger;
+    if (text.startsWith('錄製')) return ClickSpiritColors.danger;
+    if (text.startsWith('執行')) return ClickSpiritColors.success;
+    if (text.startsWith('已')) return ClickSpiritColors.accent;
     return ClickSpiritColors.systemGray;
   }
 
@@ -1372,23 +1505,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                       itemCount: _log.length,
                       itemBuilder: (context, index) {
                         final ev = _log[index];
-                        final text = ev.message.isEmpty ? ev.kind : '${ev.kind}  ${ev.message}';
                         return Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 1),
-                          child: Text(
-                            text,
-                            style: TextStyle(
-                              fontFamily: 'Noto Sans Mono CJK TC',
-                              fontFamilyFallback: const [
-                                'Noto Sans Mono',
-                                'DejaVu Sans Mono',
-                                'monospace',
-                              ],
-                              fontSize: 12,
-                              height: 1.35,
-                              color: ClickSpiritColors.secondary(context),
-                            ),
-                          ),
+                          child: Text(eventLine(ev), style: kLogTextStyle.copyWith(color: secondary)),
                         );
                       },
                     ),
@@ -1409,3 +1528,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 }
+
+/// Status lines that report a problem; shown in red and logged as warnings.
+bool isProblemStatus(String text) =>
+    text.contains('緊急') || text.contains('無法') || text.contains('失敗') || text.contains('錯誤') || text.contains('驗證');

@@ -21,9 +21,14 @@ import (
 )
 
 type fakeDisp struct {
-	mu   sync.Mutex
-	taps []tap
-	ok   bool
+	mu      sync.Mutex
+	taps    []tap
+	ok      bool
+	w, h    int
+	cancels int
+	// hold makes Tap wait for its duration or a Cancel, like Android does.
+	hold    bool
+	release chan struct{}
 }
 
 type tap struct {
@@ -32,10 +37,34 @@ type tap struct {
 
 func (f *fakeDisp) Tap(x, y, durationMs, count int) bool {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.taps = append(f.taps, tap{x, y, durationMs, count})
-	return f.ok
+	ok, hold, rel := f.ok, f.hold, f.release
+	f.mu.Unlock()
+	if hold && rel != nil {
+		select {
+		case <-rel:
+			return false
+		case <-time.After(time.Duration(durationMs) * time.Millisecond):
+		}
+	}
+	return ok
 }
+
+func (f *fakeDisp) Cancel() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.cancels++
+	if f.release != nil {
+		select {
+		case <-f.release:
+		default:
+			close(f.release)
+		}
+	}
+}
+
+func (f *fakeDisp) ScreenWidth() int  { f.mu.Lock(); defer f.mu.Unlock(); return f.w }
+func (f *fakeDisp) ScreenHeight() int { f.mu.Lock(); defer f.mu.Unlock(); return f.h }
 
 type fakeListener struct {
 	mu        sync.Mutex

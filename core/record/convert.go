@@ -186,8 +186,18 @@ func merge(actions []action, opt Options) []core.Step {
 	return steps
 }
 
+// capHold keeps a recorded press within 0..core.MaxHoldMs so the script
+// validates; Android cannot replay a longer press anyway.
+func capHold(ms int) int {
+	if ms > core.MaxHoldMs {
+		core.Logger("core/record").Info("recorded press shortened", "hold_ms", ms, "max_ms", core.MaxHoldMs)
+		return core.MaxHoldMs
+	}
+	return clamp0(ms)
+}
+
 func lastHold(a action, speed float64) int {
-	return scaleMs(a.end.Sub(a.start), speed)
+	return capHold(scaleMs(a.end.Sub(a.start), speed))
 }
 
 func scaleMs(d time.Duration, speed float64) int {

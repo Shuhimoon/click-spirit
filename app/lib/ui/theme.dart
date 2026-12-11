@@ -1,25 +1,41 @@
 import 'package:flutter/material.dart';
 
-/// Neutral iOS palette and typography for 點擊精靈.
+/// Soft mint palette and typography for 點擊精靈.
 class ClickSpiritColors {
   const ClickSpiritColors._();
 
-  static const systemBlue = Color(0xFF007AFF);
-  static const systemRed = Color(0xFFFF3B30);
-  static const systemGreen = Color(0xFF34C759);
-  static const systemOrange = Color(0xFFFF9500);
+  /// Main mint green: buttons, selection, links.
+  static const accent = Color(0xFF4FA382);
 
-  static const labelLight = Color(0xFF000000);
-  static const secondaryLabelLight = Color(0x993C3C43);
-  static const tertiaryLabelLight = Color(0x4D3C3C43);
-  static const labelDark = Color(0xFFFFFFFF);
-  static const secondaryLabelDark = Color(0x99EBEBF5);
-  static const tertiaryLabelDark = Color(0x4DEBEBF5);
+  /// Pale mint for chips, badges and tinted fills.
+  static const accentSoft = Color(0xFFDDF0E6);
 
-  static const systemGray = Color(0xFF8E8E93);
-  static const systemGray5Light = Color(0xFFE5E5EA);
-  static const systemGray6Light = Color(0xFFF2F2F7);
-  static const systemGray6Dark = Color(0xFF1C1C1E);
+  /// Soft coral for delete and emergency stop.
+  static const danger = Color(0xFFE07A6E);
+
+  /// Coral for recording.
+  static const record = Color(0xFFE88B7D);
+
+  static const success = Color(0xFF5BB58A);
+  static const warning = Color(0xFFE6A35C);
+
+  static const labelLight = Color(0xFF2B463B);
+  static const secondaryLabelLight = Color(0xFF7C958A);
+  static const tertiaryLabelLight = Color(0x807C958A);
+  static const labelDark = Color(0xFFE8F3EE);
+  static const secondaryLabelDark = Color(0xFF9DB5AA);
+  static const tertiaryLabelDark = Color(0x809DB5AA);
+
+  static const systemGray = Color(0xFF8FA39A);
+
+  /// Card fill on the light background.
+  static const cardLight = Color(0xFFFCFEFD);
+
+  /// Card fill on the dark background.
+  static const cardDark = Color(0xFF1B2A24);
+
+  /// Field fill on the light background.
+  static const fieldLight = Color(0xFFEDF6F1);
 
   static bool isDark(BuildContext context) => Theme.of(context).brightness == Brightness.dark;
 
@@ -28,6 +44,17 @@ class ClickSpiritColors {
   static Color secondary(BuildContext context) => isDark(context) ? secondaryLabelDark : secondaryLabelLight;
 
   static Color tertiary(BuildContext context) => isDark(context) ? tertiaryLabelDark : tertiaryLabelLight;
+
+  static Color card(BuildContext context) => isDark(context) ? cardDark : cardLight;
+}
+
+/// Corner radii: everything is rounded, nothing sharp.
+class ClickSpiritRadius {
+  const ClickSpiritRadius._();
+
+  static const double card = 24;
+  static const double field = 18;
+  static const double dialog = 32;
 }
 
 class ClickSpiritTheme {
@@ -48,9 +75,9 @@ class ClickSpiritTheme {
 
   static InputDecoration fieldDecoration(BuildContext context) {
     final dark = ClickSpiritColors.isDark(context);
-    final radius = BorderRadius.circular(12);
+    final radius = BorderRadius.circular(ClickSpiritRadius.field);
     final hairline = dark ? Colors.white.withValues(alpha: 0.10) : Colors.black.withValues(alpha: 0.06);
-    final fill = dark ? Colors.white.withValues(alpha: 0.08) : ClickSpiritColors.systemGray6Light;
+    final fill = dark ? Colors.white.withValues(alpha: 0.07) : ClickSpiritColors.fieldLight;
     OutlineInputBorder edge(Color color, [double width = 1]) {
       return OutlineInputBorder(
         borderRadius: radius,
@@ -62,13 +89,13 @@ class ClickSpiritTheme {
       isDense: true,
       filled: true,
       fillColor: fill,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
       border: edge(hairline),
       enabledBorder: edge(hairline),
       disabledBorder: edge(hairline),
-      focusedBorder: edge(ClickSpiritColors.systemBlue, 1.5),
-      errorBorder: edge(ClickSpiritColors.systemRed),
-      focusedErrorBorder: edge(ClickSpiritColors.systemRed, 1.5),
+      focusedBorder: edge(ClickSpiritColors.accent, 1.5),
+      errorBorder: edge(ClickSpiritColors.danger),
+      focusedErrorBorder: edge(ClickSpiritColors.danger, 1.5),
     );
   }
 
@@ -77,7 +104,7 @@ class ClickSpiritTheme {
     final scheme = dark ? _darkScheme : _lightScheme;
     final label = dark ? ClickSpiritColors.labelDark : ClickSpiritColors.labelLight;
     final secondary = dark ? ClickSpiritColors.secondaryLabelDark : ClickSpiritColors.secondaryLabelLight;
-    final onGlass = dark ? Colors.white.withValues(alpha: 0.06) : ClickSpiritColors.systemGray6Light;
+    final onGlass = dark ? Colors.white.withValues(alpha: 0.06) : ClickSpiritColors.fieldLight;
     final hairline = dark ? Colors.white.withValues(alpha: 0.10) : Colors.black.withValues(alpha: 0.06);
 
     return ThemeData(
@@ -87,10 +114,10 @@ class ClickSpiritTheme {
       fontFamily: fontFallback.first,
       fontFamilyFallback: fontFallback,
       scaffoldBackgroundColor: Colors.transparent,
-      canvasColor: dark ? const Color(0xFF070B16) : const Color(0xFFE7F0FF),
+      canvasColor: dark ? const Color(0xFF0F1A16) : const Color(0xFFF1F8F4),
       splashFactory: InkRipple.splashFactory,
-      highlightColor: ClickSpiritColors.systemBlue.withValues(alpha: 0.06),
-      splashColor: ClickSpiritColors.systemBlue.withValues(alpha: 0.08),
+      highlightColor: ClickSpiritColors.accent.withValues(alpha: 0.06),
+      splashColor: ClickSpiritColors.accent.withValues(alpha: 0.08),
       applyElevationOverlayColor: false,
       textTheme: _text(label, secondary),
       iconTheme: IconThemeData(color: label, size: 22),
@@ -106,8 +133,8 @@ class ClickSpiritTheme {
         titleSpacing: 24,
         toolbarHeight: 64,
         actionsPadding: const EdgeInsets.only(right: 12),
-        iconTheme: IconThemeData(color: ClickSpiritColors.systemBlue, size: 22),
-        actionsIconTheme: const IconThemeData(color: ClickSpiritColors.systemBlue, size: 22),
+        iconTheme: IconThemeData(color: ClickSpiritColors.accent, size: 22),
+        actionsIconTheme: const IconThemeData(color: ClickSpiritColors.accent, size: 22),
         titleTextStyle: _style(
           size: 26,
           weight: FontWeight.w600,
@@ -121,21 +148,21 @@ class ClickSpiritTheme {
         elevation: 0,
         shadowColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(ClickSpiritRadius.dialog)),
         clipBehavior: Clip.none,
         titleTextStyle: _style(size: 20, weight: FontWeight.w600, letterSpacing: -0.4, height: 1.25, color: label),
         contentTextStyle: _style(size: 14, weight: FontWeight.w400, letterSpacing: -0.1, height: 1.4, color: label),
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
-          foregroundColor: ClickSpiritColors.systemBlue,
+          foregroundColor: ClickSpiritColors.accent,
           textStyle: _style(size: 15, weight: FontWeight.w600, letterSpacing: -0.2, height: 1.2),
           visualDensity: VisualDensity.compact,
         ),
       ),
       iconButtonTheme: IconButtonThemeData(
         style: IconButton.styleFrom(
-          foregroundColor: ClickSpiritColors.systemBlue,
+          foregroundColor: ClickSpiritColors.accent,
           visualDensity: VisualDensity.compact,
         ),
       ),
@@ -146,7 +173,7 @@ class ClickSpiritTheme {
             _style(size: 13, weight: FontWeight.w600, letterSpacing: -0.2, height: 1.2),
           ),
           backgroundColor: WidgetStateProperty.resolveWith((states) {
-            if (states.contains(WidgetState.selected)) return ClickSpiritColors.systemBlue;
+            if (states.contains(WidgetState.selected)) return ClickSpiritColors.accent;
             return onGlass;
           }),
           foregroundColor: WidgetStateProperty.resolveWith((states) {
@@ -155,32 +182,32 @@ class ClickSpiritTheme {
           }),
           side: WidgetStatePropertyAll(BorderSide(color: hairline)),
           shape: const WidgetStatePropertyAll(
-            RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(10))),
+            StadiumBorder(),
           ),
         ),
       ),
       textSelectionTheme: TextSelectionThemeData(
-        cursorColor: ClickSpiritColors.systemBlue,
-        selectionColor: ClickSpiritColors.systemBlue.withValues(alpha: 0.28),
-        selectionHandleColor: ClickSpiritColors.systemBlue,
+        cursorColor: ClickSpiritColors.accent,
+        selectionColor: ClickSpiritColors.accent.withValues(alpha: 0.28),
+        selectionHandleColor: ClickSpiritColors.accent,
       ),
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.selected)) return Colors.white;
-          return dark ? const Color(0xFFEBEBF5) : Colors.white;
+          return dark ? const Color(0xFFE8F3EE) : Colors.white;
         }),
         trackColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.selected)) return ClickSpiritColors.systemBlue;
-          return dark ? Colors.white.withValues(alpha: 0.18) : const Color(0xFFE5E5EA);
+          if (states.contains(WidgetState.selected)) return ClickSpiritColors.accent;
+          return dark ? Colors.white.withValues(alpha: 0.18) : const Color(0xFFD5E2DB);
         }),
         trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
       ),
-      progressIndicatorTheme: const ProgressIndicatorThemeData(color: ClickSpiritColors.systemBlue),
+      progressIndicatorTheme: const ProgressIndicatorThemeData(color: ClickSpiritColors.accent),
       tooltipTheme: TooltipThemeData(
         textStyle: _style(size: 12, weight: FontWeight.w500, height: 1.2, color: Colors.white),
         decoration: BoxDecoration(
-          color: const Color(0xF01C1C1E),
-          borderRadius: BorderRadius.circular(8),
+          color: dark ? const Color(0xF02B463B) : const Color(0xF02B463B),
+          borderRadius: BorderRadius.circular(12),
         ),
         waitDuration: const Duration(milliseconds: 400),
       ),
@@ -189,63 +216,63 @@ class ClickSpiritTheme {
 
   static const _lightScheme = ColorScheme(
     brightness: Brightness.light,
-    primary: ClickSpiritColors.systemBlue,
+    primary: ClickSpiritColors.accent,
     onPrimary: Colors.white,
-    primaryContainer: Color(0xFFD6EBFF),
-    onPrimaryContainer: Color(0xFF003366),
+    primaryContainer: ClickSpiritColors.accentSoft,
+    onPrimaryContainer: Color(0xFF1E4A3A),
     secondary: ClickSpiritColors.systemGray,
     onSecondary: Colors.white,
-    secondaryContainer: ClickSpiritColors.systemGray5Light,
-    onSecondaryContainer: Color(0xFF1C1C1E),
-    tertiary: ClickSpiritColors.systemGreen,
+    secondaryContainer: Color(0xFFE6EFEA),
+    onSecondaryContainer: ClickSpiritColors.labelLight,
+    tertiary: ClickSpiritColors.success,
     onTertiary: Colors.white,
-    tertiaryContainer: Color(0xFFD8F8E1),
-    onTertiaryContainer: Color(0xFF0B3D1E),
-    error: ClickSpiritColors.systemRed,
+    tertiaryContainer: Color(0xFFDDF3E6),
+    onTertiaryContainer: Color(0xFF1E4A3A),
+    error: ClickSpiritColors.danger,
     onError: Colors.white,
-    errorContainer: Color(0xFFFFE5E3),
-    onErrorContainer: Color(0xFF410002),
-    surface: Color(0xFFF7F8FC),
+    errorContainer: Color(0xFFFBE4E0),
+    onErrorContainer: Color(0xFF5C1F17),
+    surface: ClickSpiritColors.cardLight,
     onSurface: ClickSpiritColors.labelLight,
-    onSurfaceVariant: Color(0xFF636366),
-    outline: Color(0xFFD1D1D6),
-    outlineVariant: ClickSpiritColors.systemGray5Light,
-    shadow: Colors.black,
+    onSurfaceVariant: ClickSpiritColors.secondaryLabelLight,
+    outline: Color(0xFFC9DAD1),
+    outlineVariant: Color(0xFFE1ECE6),
+    shadow: Color(0xFF1E4A3A),
     scrim: Colors.black,
-    inverseSurface: Color(0xFF1C1C1E),
+    inverseSurface: ClickSpiritColors.labelLight,
     onInverseSurface: Colors.white,
-    inversePrimary: Color(0xFF64B5FF),
+    inversePrimary: Color(0xFF8FD3B6),
     surfaceTint: Colors.transparent,
   );
 
   static const _darkScheme = ColorScheme(
     brightness: Brightness.dark,
-    primary: ClickSpiritColors.systemBlue,
-    onPrimary: Colors.white,
-    primaryContainer: Color(0xFF0A3A6B),
-    onPrimaryContainer: Color(0xFFD6EBFF),
+    primary: Color(0xFF6CC4A0),
+    onPrimary: Color(0xFF0C2A1F),
+    primaryContainer: Color(0xFF24493B),
+    onPrimaryContainer: ClickSpiritColors.accentSoft,
     secondary: ClickSpiritColors.systemGray,
-    onSecondary: Colors.white,
-    secondaryContainer: Color(0xFF2C2C2E),
-    onSecondaryContainer: Color(0xFFE5E5EA),
-    tertiary: ClickSpiritColors.systemGreen,
-    onTertiary: Color(0xFF04210E),
-    tertiaryContainer: Color(0xFF0B3D1E),
-    onTertiaryContainer: Color(0xFFD8F8E1),
-    error: ClickSpiritColors.systemRed,
+    onSecondary: Color(0xFF0F1A16),
+    secondaryContainer: Color(0xFF26352F),
+    onSecondaryContainer: ClickSpiritColors.labelDark,
+    tertiary: ClickSpiritColors.success,
+    onTertiary: Color(0xFF0C2A1F),
+    tertiaryContainer: Color(0xFF24493B),
+    onTertiaryContainer: ClickSpiritColors.accentSoft,
+    error: ClickSpiritColors.danger,
     onError: Colors.white,
-    errorContainer: Color(0xFF5C100C),
-    onErrorContainer: Color(0xFFFFDAD6),
-    surface: Color(0xFF12141C),
+    errorContainer: Color(0xFF5C1F17),
+    onErrorContainer: Color(0xFFFBE4E0),
+    surface: ClickSpiritColors.cardDark,
     onSurface: ClickSpiritColors.labelDark,
-    onSurfaceVariant: Color(0xFFAEAEB2),
-    outline: Color(0xFF48484A),
-    outlineVariant: Color(0xFF3A3A3C),
+    onSurfaceVariant: ClickSpiritColors.secondaryLabelDark,
+    outline: Color(0xFF3E5249),
+    outlineVariant: Color(0xFF2E3F38),
     shadow: Colors.black,
     scrim: Colors.black,
-    inverseSurface: Color(0xFFE5E5EA),
-    onInverseSurface: Color(0xFF1C1C1E),
-    inversePrimary: Color(0xFF0056B3),
+    inverseSurface: ClickSpiritColors.labelDark,
+    onInverseSurface: Color(0xFF0F1A16),
+    inversePrimary: ClickSpiritColors.accent,
     surfaceTint: Colors.transparent,
   );
 

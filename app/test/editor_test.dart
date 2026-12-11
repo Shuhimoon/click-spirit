@@ -61,8 +61,10 @@ void main() {
 
   testWidgets('duplicate adds the next number', (tester) async {
     await pumpHome(tester, FakeClickEngine());
-    await tester.ensureVisible(find.byTooltip('複製').first);
-    await tester.tap(find.byTooltip('複製').first);
+    await tester.ensureVisible(find.byKey(const ValueKey('step-menu-0')));
+    await tester.tap(find.byKey(const ValueKey('step-menu-0')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('複製').last);
     await tester.pumpAndSettle();
     // Tiles are 140 px tall now, so the third one may sit below the fold.
     await tester.scrollUntilVisible(

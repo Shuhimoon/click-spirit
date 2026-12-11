@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import '../model/recording.dart';
 import '../model/script.dart';
+import '../util/app_log.dart';
 
 export '../model/recording.dart';
 
@@ -127,6 +128,7 @@ class MatchHit {
     required this.y,
     required this.score,
     required this.error,
+    this.scale = 1.0,
   });
 
   final bool found;
@@ -134,6 +136,9 @@ class MatchHit {
   final int y;
   final double score;
   final String error;
+
+  /// Template size that matched: 1 is the saved size. Older engines send none.
+  final double scale;
 
   factory MatchHit.parse(String raw) {
     try {
@@ -146,16 +151,24 @@ class MatchHit {
           y: _asInt(decoded['y']),
           score: _asDouble(decoded['score']),
           error: err == null ? '' : err.toString(),
+          scale: decoded['scale'] == null ? 1.0 : _asDouble(decoded['scale']),
         );
       }
-    } catch (_) {}
+      AppLog.w('Match', '比對結果不是物件：$raw');
+    } catch (e) {
+      AppLog.w('Match', '比對結果不是 JSON：$raw', e);
+    }
     return MatchHit(found: false, x: 0, y: 0, score: 0, error: raw.isEmpty ? '沒有回應' : raw);
   }
 
   String describe() {
     if (error.isNotEmpty) return '比對失敗：$error';
     final scoreText = score.toStringAsFixed(3);
-    if (found) return '找到 ($x, $y)，分數 $scoreText';
+    if (found) {
+      final sized = scale > 0 && (scale - 1).abs() > 0.001;
+      if (sized) AppLog.d('Match', '模板以 $scale 倍大小命中');
+      return sized ? '找到 ($x, $y)，分數 $scoreText，按鈕大小是模板的 $scale 倍' : '找到 ($x, $y)，分數 $scoreText';
+    }
     return '未找到，分數 $scoreText';
   }
 }
@@ -178,6 +191,8 @@ String? payloadError(String raw) {
       return null;
     }
   } catch (_) {
+    // A plain string reply is the engine's error text.
+    AppLog.d('Payload', '回應不是 JSON，當成錯誤訊息：$trimmed');
     return trimmed;
   }
   return '無法辨識的回應';
@@ -215,6 +230,11 @@ String matchErrorJson(String message) {
 
 /// Desktop and Android share this surface. An empty string from [validate]
 /// or [start] means success.
+/// Whether the native backend named [backend] can take screenshots, which
+/// image (找圖) steps need. Only Linux X11 and Android can; Windows, macOS
+/// and the Linux uinput backend cannot.
+bool backendCanCapture(String backend) => backend == 'x11' || backend == 'android' || backend == 'fake';
+
 abstract class ClickEngine {
   Future<String> version();
   Future<String> sampleScript();

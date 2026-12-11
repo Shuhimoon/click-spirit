@@ -3,6 +3,10 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+import '../util/app_log.dart';
+
+const _tag = 'Settings';
+
 /// User preferences that outlive a session.
 class AppSettings {
   const AppSettings({this.showClicks = true, this.showBubble = false, this.defaultScript = ''});
@@ -77,21 +81,35 @@ class FileSettingsStore implements SettingsStore {
 
   @override
   Future<AppSettings> load() async {
+    File? file;
     try {
-      final file = await _file();
-      if (!await file.exists()) return const AppSettings();
+      file = await _file();
+      if (!await file.exists()) {
+        AppLog.d(_tag, '沒有設定檔 ${file.path}，用預設值');
+        return const AppSettings();
+      }
       final decoded = jsonDecode(await file.readAsString());
-      if (decoded is Map) return AppSettings.fromJson(Map<String, dynamic>.from(decoded));
-    } catch (_) {}
+      if (decoded is Map) {
+        AppLog.d(_tag, '已讀取 ${file.path}');
+        return AppSettings.fromJson(Map<String, dynamic>.from(decoded));
+      }
+      AppLog.w(_tag, '設定檔格式不對，改用預設值：${file.path}');
+    } catch (e) {
+      AppLog.w(_tag, '設定檔讀不到或壞掉，改用預設值：${file?.path ?? '(未知路徑)'}', e);
+    }
     return const AppSettings();
   }
 
   @override
   Future<void> save(AppSettings settings) async {
+    final file = await _file();
     try {
-      final file = await _file();
       await file.parent.create(recursive: true);
       await file.writeAsString(jsonEncode(settings.toJson()));
-    } catch (_) {}
+      AppLog.d(_tag, '已儲存 ${file.path}');
+    } catch (e, st) {
+      AppLog.e(_tag, '設定存不進 ${file.path}', e, st);
+      rethrow;
+    }
   }
 }

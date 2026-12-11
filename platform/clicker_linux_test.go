@@ -112,3 +112,26 @@ func displayNumber(disp string) (int, bool) {
 	}
 	return n, true
 }
+
+// L12: without a screen the message explains what is missing on Linux and
+// does not send the user to Android.
+func TestNoDisplayMessageExplainsLinux(t *testing.T) {
+	if !x11BuiltIn() {
+		t.Skip("without X11 built in, uinput is chosen instead")
+	}
+	t.Setenv("CLICK_SPIRIT_BACKEND", "")
+	t.Setenv("DISPLAY", "")
+	t.Setenv("WAYLAND_DISPLAY", "")
+	_, err := New()
+	if err == nil {
+		t.Fatal("want error")
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "Android") || !strings.Contains(msg, "DISPLAY") || !strings.Contains(msg, "CLICK_SPIRIT_BACKEND") || !strings.Contains(msg, "畫面") {
+		t.Fatalf("message %q", msg)
+	}
+	t.Setenv("CLICK_SPIRIT_BACKEND", "nope")
+	if _, err := New(); err == nil || !strings.Contains(err.Error(), "nope") || !strings.Contains(err.Error(), "x11") || strings.Contains(err.Error(), "want") {
+		t.Fatalf("unknown backend message %v", err)
+	}
+}

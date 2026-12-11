@@ -54,7 +54,7 @@ click-spirit/
   "repeat": 1,
   "default_interval_ms": 100,
   "loop_interval_ms": 500,
-  "start_delay_ms": 200
+  "start_delay_s": 3
 }
 ```
 
@@ -74,7 +74,9 @@ click-spirit/
 | `circle` | 在圓盤 `(cx, cy, r)` 內均勻抽一個整數像素。極角 `2πu1`，半徑 `R*sqrt(u2)`，四捨五入後小於 0 的座標會夾到 0 |
 | `image` | 在截圖裡做灰階零均值正規化互相關（ZNCC），點在命中框的中心再加上 `offset_x`、`offset_y` |
 
-找圖欄位：`template`（PNG 路徑）或 `template_b64`（可含 data URL）。`threshold` 省略或 `0` 時是 `0.9`，範圍 `0..1`。`region` 是 `{x,y,w,h}`，省略或寬高不大於 0 就搜全圖。`on_not_found` 是 `skip`（預設，不點但仍等間隔）、`wait`（在 `timeout_ms` 內每 `poll_ms` 再截一次，逾時失敗；`poll_ms` 省略是 100）或 `stop`（立刻失敗）。沒有注入截圖來源時，找圖步驟會失敗並說明缺少 capturer。
+找圖欄位：`template`（PNG 或 JPEG 路徑；相對路徑從腳本檔所在的資料夾找）或 `template_b64`（可含 data URL）。`threshold` 省略或 `0` 時是 `0.9`，範圍 `0..1`。`region` 是 `{x,y,w,h}`，省略或寬高不大於 0 就搜全圖；整個範圍都在螢幕外時當成找不到，不會改搜全螢幕。`on_not_found` 是 `skip`（預設，不點但仍等間隔）、`wait`（在 `timeout_ms` 內每 `poll_ms` 再截一次，逾時失敗；`wait` 一定要填大於 0 的 `timeout_ms`，`poll_ms` 省略是 100）或 `stop`（立刻失敗）。不能截圖的平台（Windows、macOS、Linux uinput）會在第一下點擊之前就停下並說明。錯誤訊息都是中文，步驟從第 1 步開始算。
+
+腳本檔可以有 UTF-8 BOM（Windows 記事本會加）。同一個欄位寫兩次、或腳本後面還有其他內容時會被拒絕。`start_delay_ms` 最多 3600000（1 小時）。
 
 ```json
 {
@@ -115,7 +117,7 @@ click-spirit/
 
 `core/imagematch` 是純 Go，沒有 OpenCV、也沒有 cgo。影像先轉成灰階（Rec.601），再用積分圖算零均值正規化互相關。分數在 -1 到 1。模板沒有對比時會失敗。畫面夠大時會先做 2 倍縮小的粗搜，再在附近細搜；粗搜分數太低或細搜明顯變差時改回全圖掃描。`FindAll` 用門檻加非最大抑制。
 
-不支援縮放與旋轉。模板要與畫面上的圖一樣大、一樣正。亮度小幅變化與輕微雜訊仍可命中，因為 ZNCC 對亮度平移與縮放不敏感。
+原尺寸找不到時，會再試 0.8、1.25、0.67、1.5 倍，所以換解析度或縮放比例不同的螢幕，按鈕大小差一些也找得到（結果的 `scale` 寫出用了幾倍）。多試的尺寸只做粗略搜尋，圖不在畫面上時幾乎不會變慢。不支援旋轉。最準的做法仍是在同一支手機用「從螢幕裁切」截模板；截圖時點擊標記與小浮窗會先暫時隱藏，不會被截進去。系統限制無障礙截圖約每 0.35 秒一次，所以 `poll_ms` 小於這個值時實際輪詢會變慢。亮度小幅變化與輕微雜訊仍可命中，因為 ZNCC 對亮度平移與縮放不敏感。
 
 ### 錄製與回放
 
@@ -180,6 +182,7 @@ Wayland 或沒有 RECORD 時走 evdev。指標裝置要有 `BTN_LEFT`。evdev �
 
 - **Linux X11**：重新擷取整個螢幕，以 1:1 全螢幕凍結畫面顯示，加上十字準星、8 倍放大鏡與即時座標。點一下（放開時）取得座標；圓形模式按住圓心拖曳出半徑，標籤顯示「圓心 x, y · r=R」。Esc 或右鍵取消，2 分鐘沒動作自動取消。回傳的是 XTest 點擊用的同一組根視窗座標（`core.ScreenGeometry` 處理原點與縮放）。
 - **Android**：無障礙服務加上一層全螢幕、可觸控的 `TYPE_ACCESSIBILITY_OVERLAY`，以 `rawX/rawY`（與 `dispatchGesture` 相同的實體像素）回報座標，完成後自動移除並回到 App。右上 ✕ 或返回鍵取消。需要先啟用無障礙服務。
+- **Android 從螢幕裁切（找圖模板）**：App 先退到背景，無障礙服務截一張實體像素的全螢幕圖（Android 11 以上），再回到 App 讓你框選模板。「測試比對」也一樣先退到背景截圖再比對。請先打開要自動化的 App，再切回點擊精靈操作。
 - **Windows / macOS / Linux Wayland**：尚未有原生選取層，會退回 App 內的截圖選取畫面（這些平台目前沒有截圖時會顯示錯誤）。
 
 ### 延遲啟動（幾秒後開始此腳本）
@@ -223,15 +226,18 @@ Wayland 或沒有 RECORD 時走 evdev。指標裝置要有 `BTN_LEFT`。evdev �
 指令列：
 
 ```bash
-go run ./cmd/clicker sample -o sample.json
-go run ./cmd/clicker validate sample.json
-go run ./cmd/clicker run -dry-run sample.json
+go run ./cmd/clicker sample -o sample.json        # 檔案已存在時不覆寫，要覆寫加 -f
+go run ./cmd/clicker validate sample.json         # 也會打開找圖的模板圖片
+go run ./cmd/clicker run -dry-run sample.json     # 會用偵測到的螢幕大小檢查座標
+go run ./cmd/clicker run -dry-run -screen 1080x2400 sample.json
 go run ./cmd/clicker run sample.json    # 需要桌面後端（Windows、macOS，或 Linux 的 X11 / uinput）
 go run ./cmd/clicker pos                # 印出游標；uinput 不支援，會失敗
 go run ./cmd/clicker match -threshold 0.9 btn.png screen.png
 ```
 
-`run` 在非 dry-run 且腳本有 `emergency_hotkey` 時會武裝該熱鍵。`match` 在兩張 PNG 上找圖並印 JSON，找到且沒有錯誤時結束碼為 0。
+`run` 在非 dry-run 且腳本有 `emergency_hotkey` 時會武裝該熱鍵。`match` 在兩張圖（PNG 或 JPEG）上找圖並印 JSON，找到且沒有錯誤時結束碼為 0。
+
+結束碼：0 完成、1 錯誤、2 用法不對、130 被 Ctrl+C 停止。沒加 `-v` 時只印中文訊息，不印 log；`-v` 顯示一般 log，`-vv` 再加 debug log。
 
 Windows 執行檔：
 
@@ -356,10 +362,40 @@ go install golang.org/x/mobile/cmd/gomobile@latest
 go install golang.org/x/mobile/cmd/gobind@latest
 gomobile init
 bash scripts/build-android-aar.sh
-cd app && flutter build apk --no-tree-shake-icons
+cd app && flutter build apk --split-per-abi --no-tree-shake-icons
 ```
 
 AAR 輸出到 `app/android/app/libs/clickspirit.aar`。Java 套件是 `com.clickspirit.mobile`。`minSdk` 為 24，因為 `dispatchGesture` 從 API 24 才有。
+
+GitHub 建置會依 CPU 產生三個 APK：`click-spirit-arm64-v8a.apk`（近幾年的手機幾乎都是這個）、`click-spirit-armeabi-v7a.apk`（舊的 32 位元手機）、`click-spirit-x86_64.apk`（電腦上的模擬器）。每個只帶一種 CPU 的程式，所以比全部包在一起小很多。App 不需要網路權限，無障礙服務也不讀畫面內容，只負責點擊與截圖。
+
+#### 用自己的金鑰簽正式版 APK
+
+沒有設定金鑰時，正式版 APK 會用 **debug 金鑰** 簽名（建置記錄會有警告）。debug 簽的 APK 可以自己安裝測試，但不適合發佈：每台電腦的 debug 金鑰不同，換一台電腦建置就無法覆蓋更新。金鑰要你自己產生、自己保管，本專案不會替你產生或上傳任何金鑰。
+
+1. 在自己的電腦產生金鑰（只做一次，檔案和密碼請備份好，遺失就無法再更新同一個 App）：
+
+   ```bash
+   keytool -genkeypair -v -keystore click-spirit-release.jks -alias click-spirit \
+     -keyalg RSA -keysize 4096 -validity 10000
+   ```
+
+2. 本機建置：在 `app/android/key.properties`（已在 `.gitignore`，不會被提交）寫入
+
+   ```
+   storeFile=/完整路徑/click-spirit-release.jks
+   storePassword=你的金鑰庫密碼
+   keyAlias=click-spirit
+   keyPassword=你的金鑰密碼
+   ```
+
+   或改用環境變數 `CLICK_SPIRIT_KEYSTORE_PATH`、`CLICK_SPIRIT_KEYSTORE_PASSWORD`、`CLICK_SPIRIT_KEY_ALIAS`、`CLICK_SPIRIT_KEY_PASSWORD`（環境變數優先）。
+
+3. GitHub Actions：到 repo 的 Settings → Secrets and variables → Actions 新增四個 secret：
+   - `CLICK_SPIRIT_KEYSTORE_BASE64`：`base64 -w0 click-spirit-release.jks` 的輸出（macOS 用 `base64 -i click-spirit-release.jks`）
+   - `CLICK_SPIRIT_KEYSTORE_PASSWORD`、`CLICK_SPIRIT_KEY_ALIAS`、`CLICK_SPIRIT_KEY_PASSWORD`
+
+   建置會用 `scripts/android-release-signing.sh` 把金鑰解到暫存資料夾再簽名，最後用 `apksigner` 印出簽名者；還是 debug 金鑰時會在建置頁面顯示警告。只填了一部分的 secret 會讓建置直接失敗，不會默默退回 debug 金鑰。
 
 ## 權限
 
@@ -373,9 +409,14 @@ AAR 輸出到 `app/android/app/libs/clickspirit.aar`。Java 套件是 `com.click
   ```
 
   規則放進 `/etc/udev/rules.d/99-uinput.rules` 後重新載入 udev，或重新登入讓群組生效。沒有這個權限時，開裝置會失敗，錄製錯誤會說明要加入 `input` 群組。座標範圍要設 `CLICK_SPIRIT_SCREEN=WxH`。evdev 在 Wayland 上的座標是近似值。在同時有 `DISPLAY` 與 `WAYLAND_DISPLAY` 的 XWayland 環境，點擊、錄製與熱鍵預設仍走 X11。
-- **Android**：使用者要在系統設定裡啟用「點擊精靈」無障礙服務，且服務宣告 `canPerformGestures`。點擊是 `GestureDescription` 的點下手勢，不區分滑鼠左右鍵。「錄影轉腳本」用 `FOREGROUND_SERVICE_MEDIA_PROJECTION` 的前景服務 `ScreenRecordService`，每次錄影系統都會要求授權。找圖用的 `ScreenCaptureHelper` 仍只是接上與釋放 MediaProjection 的空殼。
+- **Android**：使用者要在系統設定裡啟用「點擊精靈」無障礙服務，且服務宣告 `canPerformGestures`。點擊是 `GestureDescription` 的點下手勢，不區分滑鼠左右鍵。「錄影轉腳本」用 `FOREGROUND_SERVICE_MEDIA_PROJECTION` 的前景服務 `ScreenRecordService`，每次錄影系統都會要求授權。Android 13（API 33）以上第一次錄影前會先問一次「通知」權限（`POST_NOTIFICATIONS`），讓錄影中的常駐通知看得到；拒絕也能錄。找圖與「從螢幕裁切」「測試比對」用無障礙服務的 `takeScreenshot`（服務宣告 `canTakeScreenshot`），需要 **Android 11（API 30）以上**；較舊的 Android 找圖步驟會失敗並說明原因。從舊版更新後，若截圖出現「沒有截圖權限」，請到系統設定把點擊精靈的無障礙服務關掉再打開一次，讓系統套用新的截圖權限。
 
-介面是繁體中文。步驟可以新增、編輯、刪除、拖曳排序。桌面的「擷取座標」會倒數 3 秒再讀游標。Android 提供「開啟無障礙設定」與啟用狀態。腳本用系統檔案選擇器開啟與儲存。
+介面是繁體中文，用柔和的薄荷綠主題（淺色與深色），按鈕、輸入框與卡片都是圓角。
+
+- **手機版面**（寬度小於 700）：上方是腳本名稱、「腳本庫」與「設定」兩顆圓鈕，接著是狀態列（Android 會顯示無障礙服務狀態，點一下就開系統設定），中間是步驟清單，最下面固定一排「開始／停止」大按鈕、錄製鍵與「⋯」（錄影轉腳本、事件紀錄等）。開始鍵不會被清單捲走。點一下步驟就編輯，長按可拖曳排序，每列的「⋮」有編輯、複製、刪除。腳本欄位與開關在「設定」頁，存檔與開檔在「腳本庫」頁。
+- **寬版面**（桌面）：左欄是腳本設定與腳本庫，右欄是步驟清單與座標預覽，下方是操作列與事件紀錄。
+
+桌面的「擷取座標」會倒數 3 秒再讀游標，更新目前選取的步驟。Android 提供「開啟無障礙設定」與啟用狀態；在 App 裡按「開始」後，App 會自動退到背景，讓點擊落在底下要自動化的 App（先打開目標 App 再切回點擊精靈按開始，或直接用小浮窗的「開始腳本」）。沒啟用無障礙服務時，開始會顯示要先啟用的提示。腳本可以存進 App 內的腳本庫，也可以用系統檔案選擇器開啟與儲存成檔案。
 
 ## 待決事項
 
@@ -385,10 +426,10 @@ AAR 輸出到 `app/android/app/libs/clickspirit.aar`。Java 套件是 `com.click
 
 - 桌面事件要繼續用 FFI 輪詢 `CS_PollEvent`，還是改成 `NativeCallable` 由 Go 直接回呼 Dart。
 - macOS 全域熱鍵仍缺 `CGEventTap`（需要輔助使用權限）。Linux 有 X11 時用 `XGrabKey`，否則用 evdev。Windows 用 `RegisterHotKey`，Android 用 `EmergencyStop`。
-- Android 座標擷取要用懸浮窗，還是用 MediaProjection 截圖後讓使用者點選。找圖本體已可吃 Kotlin 傳來的 PNG。
+- Android 建置會警告 `android.builtInKotlin=false` 和 `android.newDsl=false` 在 Android Gradle plugin 10 會移除。這兩個設定要等 Flutter 外掛（file_selector_android、jni）不再自己套用舊的 Kotlin 外掛才能拿掉；Gradle 目前固定在 9.x，不影響建置。
 - DPI 與多螢幕的座標縮放還沒有完整規格。腳本目前要求 X、Y 大於等於 0，虛擬桌面原點為負的螢幕會點不到。
 - 程式碼簽章與公證的發佈流程（macOS notarize、Windows 簽章）還沒有自動化。
-- 截圖：Linux X11 已能截全螢幕（`CS_CaptureScreenPNG`）。Windows、macOS、Android 的 `core.ScreenCapturer` 仍未實作。找圖演算法在 `core/imagematch`，有截圖就能跑。不支援縮放與旋轉。
+- 截圖：Linux X11 已能截全螢幕（`CS_CaptureScreenPNG`）。Android 11 以上用無障礙服務的 `takeScreenshot`（`mobile.ScreenCapturer`，原始 RGBA 畫面，不經 PNG）。Windows、macOS 的 `core.ScreenCapturer` 仍未實作。找圖演算法在 `core/imagematch`，有截圖就能跑。支援 0.67 到 1.5 倍的大小差異，不支援旋轉。
 - 錄製在 Linux 已接上（X11 `XRecord`，否則 evdev）。Windows 與 macOS 的全域滑鼠鉤子還沒做。事件轉腳本與回放已可用。
 - Wayland 下的座標與截圖：uinput 只能送出絕對座標，讀不到游標，也不能截圖。錄製改讀 evdev，座標是近似值。之後可走 xdg-desktop-portal 的 RemoteDesktop（輸入）與 ScreenCast（截圖）。
 - uinput 絕對座標與多螢幕：裝置範圍來自 `CLICK_SPIRIT_SCREEN` 或 `NewUinput`，尚未對應多螢幕原點與縮放。

@@ -16,7 +16,7 @@ const (
 )
 
 // ErrPickerUnsupported is returned when no on-screen picker is installed.
-var ErrPickerUnsupported = errors.New("on-screen picking is not supported on this platform")
+var ErrPickerUnsupported = errors.New("這個平台不能直接在螢幕上選點")
 
 // ErrPickBusy is returned when a pick is already in progress.
 var ErrPickBusy = errors.New("a screen pick is already in progress")
@@ -88,7 +88,12 @@ func (e *Engine) StartPick(mode core.PickMode) error {
 				out.Message = "座標 " + itoa(res.X) + ", " + itoa(res.Y)
 			}
 		}
-		b, _ := json.Marshal(out)
+		engineLog().Info("pick finished", "mode", mode, "kind", out.Kind, "message", out.Message)
+		b, mErr := json.Marshal(out)
+		if mErr != nil {
+			engineLog().Error("pick result could not be encoded", "err", mErr)
+			b = []byte(`{"kind":"` + EventPickError + `","message":"internal encoding error"}`)
+		}
 		e.mu.Lock()
 		e.picking = false
 		e.pushLocked(string(b))

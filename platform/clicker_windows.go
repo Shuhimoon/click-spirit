@@ -112,25 +112,56 @@ func (w *winClicker) Click(b core.Button, count, holdMs int) error {
 	if count <= 0 {
 		count = 1
 	}
-	down, up, err := buttonFlags(b)
-	if err != nil {
-		return err
-	}
-	w.mu.Lock()
-	x, y := w.x, w.y
-	w.mu.Unlock()
-	for i := 0; i < count; i++ {
-		if err := sendAbsolute(x, y, mouseeventfMove|down); err != nil {
+	for i := 1; i <= count; i++ {
+		if err := w.Press(b, i); err != nil {
 			return err
 		}
 		if holdMs > 0 {
 			time.Sleep(time.Duration(holdMs) * time.Millisecond)
 		}
-		if err := sendAbsolute(x, y, mouseeventfMove|up); err != nil {
+		if err := w.Release(b, i); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// Press holds b down at the remembered point.
+func (w *winClicker) Press(b core.Button, _ int) error {
+	return w.button(b, true)
+}
+
+// Release lets b go at the remembered point.
+func (w *winClicker) Release(b core.Button, _ int) error {
+	return w.button(b, false)
+}
+
+func (w *winClicker) button(b core.Button, down bool) error {
+	downFlag, upFlag, err := buttonFlags(b)
+	if err != nil {
+		return err
+	}
+	flag := upFlag
+	if down {
+		flag = downFlag
+	}
+	w.mu.Lock()
+	x, y := w.x, w.y
+	w.mu.Unlock()
+	if err := sendAbsolute(x, y, mouseeventfMove|flag); err != nil {
+		platformLog().Warn("windows button event failed", "button", b, "down", down, "err", err)
+		return err
+	}
+	platformLog().Debug("windows button", "button", b, "down", down, "x", x, "y", y)
+	return nil
+}
+
+// ScreenSize is the far edge of the virtual desktop (all monitors), so a
+// point on any monitor right of or below the primary one is accepted.
+func (w *winClicker) ScreenSize() (int, int, error) {
+	right := systemMetric(smXVirtualScreen) + systemMetric(smCXVirtualScreen)
+	bottom := systemMetric(smYVirtualScreen) + systemMetric(smCYVirtualScreen)
+	return right, bottom, nil
 }
 
 func (w *winClicker) CursorPos() (int, int, error) {

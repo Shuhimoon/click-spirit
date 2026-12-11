@@ -101,6 +101,31 @@ func (d *darwinClicker) Click(b core.Button, count, holdMs int) error {
 	if count <= 0 {
 		count = 1
 	}
+	for i := 1; i <= count; i++ {
+		if err := d.Press(b, i); err != nil {
+			return err
+		}
+		if holdMs > 0 {
+			time.Sleep(time.Duration(holdMs) * time.Millisecond)
+		}
+		if err := d.Release(b, i); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Press holds b down. n is the click count macOS reports (2 = double click).
+func (d *darwinClicker) Press(b core.Button, n int) error {
+	return d.button(b, n, 1)
+}
+
+// Release lets b go.
+func (d *darwinClicker) Release(b core.Button, n int) error {
+	return d.button(b, n, 2)
+}
+
+func (d *darwinClicker) button(b core.Button, n, phase int) error {
 	which, err := darwinButton(b)
 	if err != nil {
 		return err
@@ -108,17 +133,14 @@ func (d *darwinClicker) Click(b core.Button, count, holdMs int) error {
 	d.mu.Lock()
 	x, y := d.x, d.y
 	d.mu.Unlock()
-	for i := 1; i <= count; i++ {
-		if C.csClickButton(C.int(x), C.int(y), C.int(which), 1, C.int(i)) != 0 {
+	if C.csClickButton(C.int(x), C.int(y), C.int(which), C.int(phase), C.int(n)) != 0 {
+		platformLog().Warn("mac button event failed", "button", b, "phase", phase)
+		if phase == 1 {
 			return errors.New("mouse down failed")
 		}
-		if holdMs > 0 {
-			time.Sleep(time.Duration(holdMs) * time.Millisecond)
-		}
-		if C.csClickButton(C.int(x), C.int(y), C.int(which), 2, C.int(i)) != 0 {
-			return errors.New("mouse up failed")
-		}
+		return errors.New("mouse up failed")
 	}
+	platformLog().Debug("mac button", "button", b, "phase", phase, "x", x, "y", y)
 	return nil
 }
 

@@ -6,7 +6,21 @@ import 'dart:io';
 import 'package:ffi/ffi.dart';
 import 'package:flutter/services.dart';
 
+import '../util/app_log.dart';
 import 'click_engine.dart';
+
+const _tag = 'ffi';
+
+/// Logs one engine call: debug when it worked, a warning with the engine's
+/// own text when it returned an error. Returns [error] unchanged.
+String logEngineCall(String what, String error) {
+  if (error.isEmpty) {
+    AppLog.d(_tag, '$what：完成');
+  } else {
+    AppLog.w(_tag, '$what：$error');
+  }
+  return error;
+}
 
 typedef _StrNative = Pointer<Utf8> Function();
 typedef _StrDart = Pointer<Utf8> Function();
@@ -180,13 +194,16 @@ class FfiClickEngine implements ClickEngine {
   Future<String> sampleScript() async => _take(_sample());
 
   @override
-  Future<String> validate(String json) async => _callIn(_validate, json);
+  Future<String> validate(String json) async => logEngineCall('驗證腳本', _callIn(_validate, json));
 
   @override
-  Future<String> start(String json) async => _callIn(_start, json);
+  Future<String> start(String json) async => logEngineCall('開始腳本', _callIn(_start, json));
 
   @override
-  Future<void> stop() async => _stop();
+  Future<void> stop() async {
+    AppLog.i(_tag, '停止腳本');
+    _stop();
+  }
 
   @override
   Future<bool> isRunning() async => _isRunning() != 0;
@@ -215,13 +232,16 @@ class FfiClickEngine implements ClickEngine {
   Future<String> backendName() async => _take(_backend());
 
   @override
-  Future<String> captureScreen(String path) async => _callIn(_capture, path);
+  Future<String> captureScreen(String path) async => logEngineCall('截圖到 $path', _callIn(_capture, path));
 
   @override
-  Future<void> emergencyStop() async => _emergency();
+  Future<void> emergencyStop() async {
+    AppLog.i(_tag, '緊急停止');
+    _emergency();
+  }
 
   @override
-  Future<String> setHotkey(String name) async => _callIn(_setHotkey, name);
+  Future<String> setHotkey(String name) async => logEngineCall('設定熱鍵 $name', _callIn(_setHotkey, name));
 
   @override
   Future<String> startRecording() async => _take(_startRecording());
@@ -258,8 +278,9 @@ class FfiClickEngine implements ClickEngine {
     var hidden = false;
     try {
       hidden = await _window.invokeMethod<bool>('hide') ?? false;
-    } catch (_) {
+    } catch (e) {
       // No window channel on this runner: pick with the window visible.
+      AppLog.d(_tag, '無法隱藏視窗，選取時視窗會留在畫面上：$e');
     }
     try {
       if (hidden) await Future<void>.delayed(const Duration(milliseconds: 400));
@@ -275,7 +296,9 @@ class FfiClickEngine implements ClickEngine {
       if (hidden) {
         try {
           await _window.invokeMethod<bool>('show');
-        } catch (_) {}
+        } catch (e) {
+          AppLog.w(_tag, '選取後無法把視窗叫回來', e);
+        }
       }
     }
   }
@@ -290,7 +313,8 @@ class FfiClickEngine implements ClickEngine {
   Future<bool> hasVideoRecorder() async => _hasVideo() != 0;
 
   @override
-  Future<String> startScreenRecording(String videoPath) async => _callIn(_startScreenRec, videoPath);
+  Future<String> startScreenRecording(String videoPath) async =>
+      logEngineCall('開始錄影 $videoPath', _callIn(_startScreenRec, videoPath));
 
   @override
   Future<ScreenRecordingResult> stopScreenRecording() async => ScreenRecordingResult.parse(_take(_stopScreenRec()));

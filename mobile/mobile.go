@@ -8,6 +8,7 @@ package mobile
 
 import (
 	"errors"
+	"log/slog"
 	"sync"
 
 	"github.com/click-spirit/click-spirit/core"
@@ -17,9 +18,17 @@ import (
 
 // GestureDispatcher is implemented on Android by the accessibility service.
 // Tap performs count gestures at (x, y). durationMs is how long each gesture is held.
-// Return false when the gesture cannot be dispatched.
+// Return false when the gesture cannot be dispatched or was cancelled.
+//
+// Cancel ends the gesture Tap is performing now (Stop calls it so a long
+// press lets go at once). ScreenWidth and ScreenHeight are the real screen
+// size in the pixels Tap uses; 0 means not known, which skips the
+// off-screen check.
 type GestureDispatcher interface {
 	Tap(x, y int, durationMs int, count int) bool
+	Cancel()
+	ScreenWidth() int
+	ScreenHeight() int
 }
 
 // EventListener receives runner progress. step is -1 when the event is not a step.
@@ -129,11 +138,12 @@ func StartScript(jsonStr string) error {
 // Android has no global hotkey; the overlay button calls this.
 func EmergencyStop() {
 	mu.Lock()
-	e := eng
+	e, d := eng, disp
 	mu.Unlock()
 	if e != nil {
 		e.EmergencyStop()
 	}
+	cancelGesture(d, "emergency stop")
 }
 
 // MatchImage searches screenPNG for templatePNG. Both arguments are PNG bytes
@@ -144,14 +154,25 @@ func MatchImage(screenPNG, templatePNG []byte, threshold float64) string {
 	return imagematch.MatchPNG(screenPNG, templatePNG, threshold).JSON()
 }
 
-// Stop ends the active script.
+// Stop ends the active script. A press in progress is let go at once.
 func Stop() {
 	mu.Lock()
-	e := eng
+	e, d := eng, disp
 	mu.Unlock()
 	if e != nil {
 		e.Stop()
 	}
+	cancelGesture(d, "stop")
+}
+
+// cancelGesture runs after the runner is cancelled, so the runner never
+// starts a new tap after the gesture it was in is cut short.
+func cancelGesture(d GestureDispatcher, why string) {
+	if d == nil {
+		return
+	}
+	mobileLog().Info("cancelling gesture", "why", why)
+	d.Cancel()
 }
 
 // IsRunning reports whether a script is running.
@@ -165,9 +186,13 @@ func IsRunning() bool {
 	return e.Running()
 }
 
+// errNoDispatcher is returned by StartScript before the accessibility
+// service has connected.
+var errNoDispatcher = errors.New("請先在系統設定中啟用點擊精靈的無障礙服務")
+
 func ensureLocked() (*engine.Engine, error) {
 	if disp == nil {
-		return nil, errors.New("gesture dispatcher not set")
+		return nil, errNoDispatcher
 	}
 	if clicker == nil {
 		clicker = &dispatcherClicker{}
@@ -177,6 +202,7 @@ func ensureLocked() (*engine.Engine, error) {
 		eng = engine.New(clicker, nil)
 		eng.SetHook(forwardEvent)
 		eng.SetBubble(bubble)
+		eng.SetCapturer(frameCapturer{})
 	}
 	return eng, nil
 }
@@ -248,10 +274,33 @@ func (c *dispatcherClicker) Click(b core.Button, count, holdMs int) error {
 	x, y := c.x, c.y
 	c.mu.Unlock()
 	if d == nil {
-		return errors.New("gesture dispatcher not set")
+		return errNoDispatcher
 	}
+	mobileLog().Debug("tap", "x", x, "y", y, "hold_ms", holdMs, "count", count)
 	if !d.Tap(x, y, holdMs, count) {
+		mobileLog().Warn("gesture dispatch failed or was cancelled", "x", x, "y", y)
 		return errors.New("gesture dispatch failed")
 	}
 	return nil
 }
+
+// ScreenSize asks the dispatcher for the real screen size. An error makes
+// the runner skip the off-screen check.
+func (c *dispatcherClicker) ScreenSize() (int, int, error) {
+	c.mu.Lock()
+	d := c.d
+	c.mu.Unlock()
+	if d == nil {
+		return 0, 0, errNoDispatcher
+	}
+	w, h := d.ScreenWidth(), d.ScreenHeight()
+	if w <= 0 || h <= 0 {
+		mobileLog().Debug("screen size not known yet", "w", w, "h", h)
+		return 0, 0, errors.New("screen size not known")
+	}
+	return w, h, nil
+}
+
+var _ core.ScreenSizer = (*dispatcherClicker)(nil)
+
+func mobileLog() *slog.Logger { return core.Logger("mobile") }

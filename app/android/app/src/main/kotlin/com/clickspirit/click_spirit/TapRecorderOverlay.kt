@@ -1,5 +1,6 @@
 package com.clickspirit.click_spirit
 
+import android.util.Log
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.annotation.SuppressLint
@@ -33,6 +34,8 @@ import kotlin.math.min
  * presses on the bubble are never recorded.
  */
 @SuppressLint("ViewConstructor")
+private const val TAG = "ClickSpiritTapRec"
+
 class TapRecorderOverlay(
     private val service: AccessibilityService,
     private val startUptime: Long,
@@ -75,15 +78,19 @@ class TapRecorderOverlay(
 
     fun attach(): Boolean = try {
         wm.addView(this, params)
+        Log.i(TAG, "recorder attached")
         true
     } catch (t: Throwable) {
+        Log.e(TAG, "recorder: cannot add the overlay", t)
         false
     }
 
     fun detach() {
+        Log.i(TAG, "recorder detached with ${taps.size} tap(s)")
         try {
             wm.removeView(this)
-        } catch (ignored: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "recorder: remove view failed", t)
         }
     }
 
@@ -146,19 +153,31 @@ class TapRecorderOverlay(
         params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         try {
             wm.updateViewLayout(this, params)
-        } catch (ignored: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "recorder: make pass-through failed", t)
         }
         val restore = Runnable {
             params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
             try {
                 wm.updateViewLayout(this, params)
-            } catch (ignored: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "recorder: make touchable again failed", t)
             }
             passing = false
         }
         // Give the window manager a frame to apply NOT_TOUCHABLE first.
         main.postDelayed({
-            val stroke = GestureDescription.StrokeDescription(gesturePath, 0, max(1L, durationMs))
+            // Android refuses strokes longer than getMaxGestureDuration(); a
+            // longer press is replayed at the longest length it accepts.
+            val replayMs = HoldPlan.clamp(durationMs, GestureDescription.getMaxGestureDuration())
+            Log.d(TAG, "replaying a ${durationMs} ms touch as $replayMs ms")
+            val stroke = try {
+                GestureDescription.StrokeDescription(gesturePath, 0, replayMs)
+            } catch (t: IllegalArgumentException) {
+                Log.e(TAG, "replay refused by Android", t)
+                restore.run()
+                return@postDelayed
+            }
             val ok = service.dispatchGesture(
                 GestureDescription.Builder().addStroke(stroke).build(),
                 object : AccessibilityService.GestureResultCallback() {

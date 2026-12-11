@@ -91,7 +91,7 @@ func ScriptFromClicks(clicks []TimedClick, name string, exclude []core.Rect, las
 			Button:     c.Button,
 			Clicks:     1,
 			IntervalMs: interval,
-			HoldMs:     clamp0(c.HoldMs),
+			HoldMs:     capHold(c.HoldMs),
 		}
 	}
 	if name == "" {

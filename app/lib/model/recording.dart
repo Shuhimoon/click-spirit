@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../util/app_log.dart';
+
 /// One click or tap from a recording, timed from the start of the video.
 class TimedClick {
   const TimedClick({required this.x, required this.y, this.button = 'left', required this.atMs, this.holdMs = 0});
@@ -64,7 +66,10 @@ class ScreenRecordingResult {
               : const [],
         );
       }
-    } catch (_) {}
+      AppLog.w('Recording', '錄影結果不是物件：$raw');
+    } catch (e) {
+      AppLog.w('Recording', '錄影結果不是 JSON：$raw', e);
+    }
     return ScreenRecordingResult(error: raw.trim().isEmpty ? '沒有回應' : raw);
   }
 }

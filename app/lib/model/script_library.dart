@@ -3,7 +3,10 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+import '../util/app_log.dart';
 import 'script.dart';
+
+const _tag = 'Library';
 
 /// One saved script in the library. [id] is stable (the file name).
 class LibraryEntry {
@@ -110,10 +113,15 @@ class FileScriptLibrary implements ScriptLibrary {
             modified: await f.lastModified(),
             steps: s.steps.length,
           ));
-        } catch (_) {}
+        } catch (e) {
+          AppLog.w(_tag, '略過讀不了的腳本：${f.uri.pathSegments.last}', e);
+        }
       }
-    } catch (_) {}
+    } catch (e, st) {
+      AppLog.e(_tag, '無法列出腳本庫', e, st);
+    }
     out.sort((a, b) => b.modified.compareTo(a.modified));
+    AppLog.d(_tag, '腳本庫共 ${out.length} 份');
     return out;
   }
 
@@ -129,7 +137,13 @@ class FileScriptLibrary implements ScriptLibrary {
       }
     }
     final text = '${const JsonEncoder.withIndent('  ').convert(script.toJson())}\n';
-    await File('${dir.path}${Platform.pathSeparator}$name').writeAsString(text);
+    try {
+      await File('${dir.path}${Platform.pathSeparator}$name').writeAsString(text);
+    } catch (e, st) {
+      AppLog.e(_tag, '腳本存不進 $name', e, st);
+      rethrow;
+    }
+    AppLog.i(_tag, '已存入腳本庫：$name');
     return name!;
   }
 
@@ -138,16 +152,26 @@ class FileScriptLibrary implements ScriptLibrary {
     try {
       final dir = await _dir();
       final decoded = jsonDecode(await File('${dir.path}${Platform.pathSeparator}$id').readAsString());
-      if (decoded is Map) return Script.fromJson(Map<String, dynamic>.from(decoded));
-    } catch (_) {}
+      if (decoded is Map) {
+        AppLog.d(_tag, '已開啟 $id');
+        return Script.fromJson(Map<String, dynamic>.from(decoded));
+      }
+      AppLog.w(_tag, '$id 不是腳本格式');
+    } catch (e) {
+      AppLog.w(_tag, '無法開啟 $id', e);
+    }
     return null;
   }
 
   @override
   Future<void> delete(String id) async {
+    final dir = await _dir();
     try {
-      final dir = await _dir();
       await File('${dir.path}${Platform.pathSeparator}$id').delete();
-    } catch (_) {}
+      AppLog.i(_tag, '已刪除 $id');
+    } catch (e, st) {
+      AppLog.e(_tag, '刪不掉 $id', e, st);
+      rethrow;
+    }
   }
 }

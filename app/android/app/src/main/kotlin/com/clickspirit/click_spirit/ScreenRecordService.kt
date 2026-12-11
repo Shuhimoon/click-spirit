@@ -153,14 +153,16 @@ class ScreenRecordService : Service() {
         try {
             recorder?.reset()
             recorder?.release()
-        } catch (ignored: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "recorder release failed", t)
         }
         recorder = null
         display?.release()
         display = null
         try {
             projection?.stop()
-        } catch (ignored: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "projection stop failed", t)
         }
         projection = null
         if (instance === this) instance = null

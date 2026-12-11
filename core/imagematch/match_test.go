@@ -317,3 +317,20 @@ func mustPNG(t *testing.T, img image.Image) []byte {
 	}
 	return buf.Bytes()
 }
+
+// An odd height halves to a smaller image than the halved search region.
+// The coarse search used to read past the end of the image and crash.
+func TestPyramidOddSizeDoesNotCrash(t *testing.T) {
+	rng := rand.New(rand.NewPCG(31, 32))
+	screen := image.NewRGBA(image.Rect(0, 0, 200, 150))
+	fillNoise(screen, rng)
+	templ := plusPattern(50)
+	paste(screen, templ, 70, 40)
+	best, err := FindBest(FromImage(screen), FromImage(templ), image.Rectangle{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if best.X != 70 || best.Y != 40 || best.Score < 0.99 {
+		t.Fatalf("%+v", best)
+	}
+}

@@ -29,7 +29,7 @@ func chooseBackend() (string, error) {
 		return "uinput", nil
 	case "":
 	default:
-		return "", fmt.Errorf("unknown CLICK_SPIRIT_BACKEND %q (want x11 or uinput)", os.Getenv("CLICK_SPIRIT_BACKEND"))
+		return "", fmt.Errorf("CLICK_SPIRIT_BACKEND 是 %q，只能是 x11 或 uinput", os.Getenv("CLICK_SPIRIT_BACKEND"))
 	}
 	if os.Getenv("DISPLAY") != "" && x11BuiltIn() {
 		return "x11", nil
@@ -37,7 +37,8 @@ func chooseBackend() (string, error) {
 	if os.Getenv("WAYLAND_DISPLAY") != "" || !x11BuiltIn() {
 		return "uinput", nil
 	}
-	return "", fmt.Errorf("%w: no DISPLAY or WAYLAND_DISPLAY; set CLICK_SPIRIT_BACKEND=x11|uinput", ErrUnsupported)
+	platformLog().Warn("no screen found", "display", os.Getenv("DISPLAY"), "wayland", os.Getenv("WAYLAND_DISPLAY"))
+	return "", fmt.Errorf("%w：找不到畫面（DISPLAY 和 WAYLAND_DISPLAY 都沒有設定）。請在桌面環境裡執行，或設定 CLICK_SPIRIT_BACKEND=x11 或 uinput", ErrUnsupported)
 }
 
 // New returns the Linux clicker selected by chooseBackend.

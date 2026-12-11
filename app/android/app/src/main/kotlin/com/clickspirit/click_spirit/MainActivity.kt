@@ -3,6 +3,7 @@ package com.clickspirit.click_spirit
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.media.projection.MediaProjectionManager
@@ -11,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -89,8 +91,9 @@ class MainActivity : FlutterActivity() {
         ClickAccessibilityService.instance?.let { service ->
             try {
                 Mobile.setDispatcher(service)
-            } catch (ignored: Throwable) {
-                // The AAR is loaded with the engine; ignore a missing class during early startup.
+            } catch (t: Throwable) {
+                // The AAR is loaded with the engine; a missing class during early startup is expected.
+                Log.w(TAG, "setDispatcher on resume failed", t)
             }
         }
 
@@ -109,11 +112,21 @@ class MainActivity : FlutterActivity() {
                 }
                 "start" -> async(result) {
                     val json = call.argument<String>("json") ?: ""
-                    try {
-                        Mobile.startScript(json)
-                        ""
-                    } catch (e: Exception) {
-                        e.message ?: e.toString()
+                    if (ClickAccessibilityService.instance == null) {
+                        Log.w(TAG, "start refused: accessibility service is off")
+                        NO_SERVICE
+                    } else {
+                        try {
+                            Log.d(TAG, "start: ${json.length} bytes of script")
+                            Mobile.startScript(json)
+                            Log.i(TAG, "script started; moving the app to the back")
+                            // The taps are meant for the app underneath: get out of its way.
+                            mainHandler.post { moveTaskToBack(true) }
+                            ""
+                        } catch (e: Exception) {
+                            Log.w(TAG, "start failed", e)
+                            e.message ?: e.toString()
+                        }
                     }
                 }
                 "stop" -> async(result) {
@@ -172,6 +185,7 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
                 "cursorPos" -> result.success(null)
+                "captureScreen" -> captureScreen(call.argument<String>("path") ?: "", result)
                 "setShowClicks" -> {
                     Mobile.setShowClicks(call.argument<Boolean>("on") ?: true)
                     result.success(null)
@@ -212,18 +226,77 @@ class MainActivity : FlutterActivity() {
         moveTaskToBack(true)
         mainHandler.postDelayed({
             service.startPick(mode) { reply ->
-                val back = packageManager.getLaunchIntentForPackage(packageName)?.apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-                }
-                try {
-                    // Launch from the system-bound accessibility service: it is exempt
-                    // from background-activity-start limits.
-                    if (back != null) service.startActivity(back)
-                } catch (ignored: Throwable) {
-                }
+                bringAppBack(service)
                 result.success(reply)
             }
         }, 350L)
+    }
+
+    /** Brings the app to the front again after it stepped aside. */
+    private fun bringAppBack(service: ClickAccessibilityService) {
+        val back = packageManager.getLaunchIntentForPackage(packageName)?.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        }
+        try {
+            // Launch from the system-bound accessibility service: it is exempt
+            // from background-activity-start limits.
+            if (back != null) service.startActivity(back)
+            Log.d(TAG, "bringAppBack: ${if (back != null) "launched" else "no launch intent"}")
+        } catch (t: Throwable) {
+            Log.w(TAG, "bringAppBack failed", t)
+        }
+    }
+
+    /**
+     * 從螢幕裁切 / 測試比對 on Android: moves the app to the back so the
+     * real screen shows, takes a screenshot through the accessibility
+     * service (Android 11+), saves it as PNG at [path], brings the app back
+     * and replies "" or an error message.
+     */
+    private fun captureScreen(path: String, result: MethodChannel.Result) {
+        val svc = ClickAccessibilityService.instance
+        if (svc == null) {
+            Log.w(TAG, "captureScreen refused: accessibility service is off")
+            result.success("請先在設定中啟用點擊精靈的無障礙服務（截圖需要它）")
+            return
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            Log.w(TAG, "captureScreen refused: API ${Build.VERSION.SDK_INT} < 30")
+            result.success("截圖需要 Android 11 以上")
+            return
+        }
+        if (path.isEmpty()) {
+            Log.w(TAG, "captureScreen refused: empty path")
+            result.success("沒有截圖路徑")
+            return
+        }
+        Log.d(TAG, "captureScreen: stepping aside, PNG goes to $path")
+        moveTaskToBack(true)
+        // Wait for the task switch animation so the shot shows the app below.
+        mainHandler.postDelayed({
+            svc.captureBitmap { bitmap, err ->
+                bringAppBack(svc)
+                if (bitmap == null) {
+                    Log.w(TAG, "captureScreen failed: $err")
+                    result.success(err ?: "截圖失敗")
+                } else {
+                    thread(name = "click-spirit-png") {
+                        val msg = try {
+                            File(path).parentFile?.mkdirs()
+                            FileOutputStream(path).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                            Log.i(TAG, "captureScreen saved ${bitmap.width}x${bitmap.height} PNG")
+                            ""
+                        } catch (t: Throwable) {
+                            Log.e(TAG, "captureScreen could not save the PNG", t)
+                            "無法儲存截圖：${t.message ?: t}"
+                        } finally {
+                            bitmap.recycle()
+                        }
+                        mainHandler.post { result.success(msg) }
+                    }
+                }
+            }
+        }, 700L)
     }
 
     private fun noService(): String =
@@ -290,8 +363,44 @@ class MainActivity : FlutterActivity() {
             File(dir, "錄影-${System.currentTimeMillis()}.mp4").absolutePath
         }
         File(screenPath).parentFile?.mkdirs()
-        val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         pendingScreen = result
+        if (askNotificationsFirst()) return
+        askScreenConsent()
+    }
+
+    /**
+     * L18: on Android 13+ asks once for POST_NOTIFICATIONS so the recording
+     * notification is visible. Returns true when the question is showing;
+     * onRequestPermissionsResult then continues to the screen consent.
+     */
+    private fun askNotificationsFirst(): Boolean {
+        val sdk = Build.VERSION.SDK_INT
+        val granted = sdk < NotificationAsk.FIRST_SDK ||
+            checkSelfPermission(NotificationAsk.PERMISSION) == PackageManager.PERMISSION_GRANTED
+        val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val asked = prefs.getBoolean(KEY_ASKED_NOTIFY, false)
+        Log.d(TAG, "notification permission: sdk=$sdk granted=$granted askedBefore=$asked")
+        if (!NotificationAsk.shouldAsk(sdk, granted, asked)) return false
+        prefs.edit().putBoolean(KEY_ASKED_NOTIFY, true).apply()
+        Log.i(TAG, "asking for POST_NOTIFICATIONS before the first recording")
+        requestPermissions(arrayOf(NotificationAsk.PERMISSION), REQ_NOTIFY)
+        return true
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQ_NOTIFY) return
+        val ok = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
+        if (ok) {
+            Log.i(TAG, "POST_NOTIFICATIONS granted")
+        } else {
+            Log.w(TAG, "POST_NOTIFICATIONS refused; recording runs without a visible notification")
+        }
+        if (pendingScreen != null) askScreenConsent()
+    }
+
+    private fun askScreenConsent() {
+        val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         @Suppress("DEPRECATION")
         startActivityForResult(mpm.createScreenCaptureIntent(), REQ_SCREEN)
     }
@@ -365,7 +474,8 @@ class MainActivity : FlutterActivity() {
         } finally {
             try {
                 retriever.release()
-            } catch (ignored: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "video frame: retriever release failed", t)
             }
         }
     }
@@ -403,7 +513,12 @@ class MainActivity : FlutterActivity() {
     private fun asBytes(value: Any?): ByteArray? = value as? ByteArray
 
     companion object {
+        private const val TAG = "ClickSpiritMain"
         private const val REQ_SCREEN = 7301
+        private const val REQ_NOTIFY = 7302
+        private const val PREFS = "click_spirit"
+        private const val KEY_ASKED_NOTIFY = "asked_post_notifications"
+        private const val NO_SERVICE = "請先在設定中啟用點擊精靈的無障礙服務"
     }
 
     private fun asDouble(value: Any?): Double = when (value) {

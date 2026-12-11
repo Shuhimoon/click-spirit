@@ -110,6 +110,35 @@ void main() {
         isTrue);
   });
 
+  testWidgets('Android: the remembered bubble appears once the accessibility service is turned on', (tester) async {
+    bigView(tester);
+    final engine = FakeClickEngine()..bubble = true;
+    await tester.pumpWidget(MaterialApp(
+      home: HomePage(
+        engine: engine,
+        enableCursorCapture: false,
+        enableAccessibility: true,
+        settings: MemorySettingsStore(const AppSettings(showBubble: true)),
+        library: MemoryScriptLibrary(),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final before = engine.bubbleVisibleCalls.length;
+
+    // The user enables the service in system settings and comes back.
+    engine.a11y = true;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(engine.bubbleVisibleCalls.skip(before), [true]);
+
+    // Further resumes do not re-add it.
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(engine.bubbleVisibleCalls.skip(before), [true]);
+  });
+
   testWidgets('錄影轉腳本: review lists clicks with timecodes, delete, save', (tester) async {
     final (engine, library, _) = await home(tester);
     engine.screenResult = const ScreenRecordingResult(

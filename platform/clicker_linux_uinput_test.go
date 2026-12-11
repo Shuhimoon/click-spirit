@@ -5,6 +5,7 @@ package platform
 import (
 	"encoding/binary"
 	"runtime"
+	"strings"
 	"testing"
 	"unsafe"
 
@@ -80,5 +81,21 @@ func TestUinputCursorUnsupported(t *testing.T) {
 	x, y, err := u.CursorPos()
 	if x != 0 || y != 0 || err != ErrUinputCursor {
 		t.Fatalf("%d %d %v", x, y, err)
+	}
+}
+
+// The setup messages are Chinese and say what to set.
+func TestUinputSetupMessagesAreChinese(t *testing.T) {
+	t.Setenv("CLICK_SPIRIT_SCREEN", "")
+	_, err := newUinput()
+	if err == nil || !strings.Contains(err.Error(), "CLICK_SPIRIT_SCREEN") || !strings.Contains(err.Error(), "螢幕大小") {
+		t.Fatalf("missing size: %v", err)
+	}
+	_, _, err = parseScreenSize("wide")
+	if err == nil || !strings.Contains(err.Error(), "寬x高") {
+		t.Fatalf("bad size: %v", err)
+	}
+	if _, err := NewUinput(0, 10); err == nil || !strings.Contains(err.Error(), "大於 0") {
+		t.Fatalf("zero size: %v", err)
 	}
 }

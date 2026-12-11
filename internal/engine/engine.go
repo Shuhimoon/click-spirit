@@ -17,7 +17,7 @@ import (
 )
 
 // ErrCaptureUnsupported is returned when the clicker cannot capture the screen.
-var ErrCaptureUnsupported = errors.New("screen capture is not supported")
+var ErrCaptureUnsupported = errors.New("這個平台不能截圖（目前只有 Linux X11 與 Android 可以）")
 
 const defaultQueue = 256
 
@@ -76,7 +76,13 @@ func (e *Engine) SetHook(fn func(core.Event)) {
 }
 
 // Start parses jsonStr, validates it, and runs it asynchronously.
-func (e *Engine) Start(jsonStr string) error {
+func (e *Engine) Start(jsonStr string) (err error) {
+	log := engineLog()
+	defer func() {
+		if err != nil {
+			log.Warn("script refused", "err", err)
+		}
+	}()
 	script, err := core.Unmarshal([]byte(jsonStr))
 	if err != nil {
 		return err
@@ -119,6 +125,7 @@ func (e *Engine) Start(jsonStr string) error {
 	e.runner = r
 	e.mu.Unlock()
 	e.syncBubble()
+	log.Info("run starting", "name", script.Name, "steps", len(script.Steps), "repeat", script.Repeat)
 
 	err = r.Start(context.Background(), script)
 	e.mu.Lock()
@@ -132,6 +139,7 @@ func (e *Engine) Stop() {
 	e.mu.Lock()
 	r := e.runner
 	e.mu.Unlock()
+	engineLog().Info("stop asked", "running", r != nil && r.Running())
 	if r != nil {
 		r.Stop()
 	}
@@ -218,6 +226,7 @@ func (e *Engine) CursorPos() (x, y int, ok bool) {
 	}
 	x, y, err := loc.CursorPos()
 	if err != nil {
+		engineLog().Debug("cursor position unavailable", "err", err)
 		return 0, 0, false
 	}
 	return x, y, true
@@ -226,6 +235,7 @@ func (e *Engine) CursorPos() (x, y int, ok bool) {
 func (e *Engine) onRunnerEvent(ev core.Event) {
 	payload, err := json.Marshal(payloadOf(ev))
 	if err != nil {
+		engineLog().Error("event could not be encoded, dropped", "kind", ev.Kind, "err", err)
 		return
 	}
 	e.mu.Lock()
