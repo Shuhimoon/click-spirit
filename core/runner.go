@@ -69,6 +69,26 @@ type Clicker interface {
 	Click(b Button, count int, holdMs int) error
 }
 
+// Presser is implemented by clickers that can press and release a button
+// separately. The runner uses it for steps with a hold, so Stop and the
+// emergency hotkey end a long press at once instead of after it. n is the
+// 1-based click number inside the step (macOS uses it as the click count).
+type Presser interface {
+	Press(b Button, n int) error
+	Release(b Button, n int) error
+}
+
+// ScreenSizer is implemented by clickers that know the size of the area
+// they can click. A point at or beyond it stops the run with
+// ErrOutsideScreen instead of being clamped into a screen corner.
+// A size of 0 (or an error) means unknown and skips the check.
+type ScreenSizer interface {
+	ScreenSize() (w, h int, err error)
+}
+
+// ErrOutsideScreen is returned when a step's point is outside the screen.
+var ErrOutsideScreen = errors.New("point is outside the screen")
+
 // CursorLocator is implemented by clickers that can read the pointer position.
 type CursorLocator interface {
 	CursorPos() (x, y int, err error)
@@ -253,9 +273,11 @@ func normalizeScript(script *Script) (*Script, error) {
 func (r *Runner) loop(ctx context.Context, s *Script, f flight) error {
 	templates, err := prepareTemplates(s.Steps)
 	if err != nil {
+		runLog().Warn("image templates rejected", "err", err)
 		f.emit(Event{Kind: EventError, Loop: 0, StepIndex: -1, Err: err})
 		return err
 	}
+	runLog().Info("run started", "name", s.Name, "steps", len(s.Steps), "repeat", s.Repeat)
 	f.emit(Event{Kind: EventStarted, Loop: 0, StepIndex: -1})
 	// 延遲啟動: one countdown event and one 1 s sleep per second, through the
 	// injectable Sleep, so Stop or the emergency hotkey cancels it with no
@@ -301,17 +323,27 @@ func (r *Runner) loop(ctx context.Context, s *Script, f flight) error {
 				}
 				f.emit(Event{Kind: EventStep, Loop: loop, StepIndex: i, Repetition: rep, Repeats: reps, Step: shown})
 				if !skip {
+					if err := f.checkOnScreen(i, x, y); err != nil {
+						f.emit(Event{Kind: EventError, Loop: loop, StepIndex: i, Repetition: rep, Step: shown, Err: err})
+						return err
+					}
 					if err := f.clicker.MoveTo(x, y); err != nil {
 						f.emit(Event{Kind: EventError, Loop: loop, StepIndex: i, Repetition: rep, Step: shown, Err: err})
 						return err
 					}
-					if err := f.clicker.Click(step.Button, step.EffectiveClicks(), step.HoldMs); err != nil {
+					if err := f.click(ctx, step); err != nil {
+						if ctx.Err() != nil {
+							runLog().Info("click ended by stop", "step", i, "err", err)
+							return f.halt(ctx, loop)
+						}
+						runLog().Warn("click failed", "step", i, "x", x, "y", y, "err", err)
 						f.emit(Event{Kind: EventError, Loop: loop, StepIndex: i, Repetition: rep, Step: shown, Err: err})
 						return err
 					}
+					runLog().Debug("clicked", "loop", loop, "step", i, "rep", rep, "x", x, "y", y, "button", step.Button)
 					f.emit(Event{Kind: EventClick, Loop: loop, StepIndex: i, Repetition: rep, Repeats: reps, Step: shown})
 				}
-				if err := f.wait(ctx, step.EffectiveIntervalMs(s.DefaultIntervalMs)); err != nil {
+				if err := f.wait(ctx, stepGap(s, step)); err != nil {
 					return f.endWait(ctx, err, loop, i, step)
 				}
 			}
@@ -323,7 +355,62 @@ func (r *Runner) loop(ctx context.Context, s *Script, f flight) error {
 			}
 		}
 	}
+	runLog().Info("run finished", "name", s.Name)
 	f.emit(Event{Kind: EventFinished, Loop: 0, StepIndex: -1})
+	return nil
+}
+
+// stepGap is the wait after one repetition of step. An endless script never
+// waits less than MinInfiniteGapMs, so it cannot flood clicks.
+func stepGap(s *Script, step Step) int {
+	ms := step.EffectiveIntervalMs(s.DefaultIntervalMs)
+	if s.Repeat == 0 && ms < MinInfiniteGapMs {
+		return MinInfiniteGapMs
+	}
+	return ms
+}
+
+// checkOnScreen returns ErrOutsideScreen when the clicker knows its screen
+// size and (x, y) is not inside it.
+func (f flight) checkOnScreen(step, x, y int) error {
+	sizer, ok := f.clicker.(ScreenSizer)
+	if !ok {
+		return nil
+	}
+	w, h, err := sizer.ScreenSize()
+	if err != nil || w <= 0 || h <= 0 {
+		runLog().Debug("screen size unknown; skipping bounds check", "err", err)
+		return nil
+	}
+	if x >= w || y >= h {
+		err := fmt.Errorf("step %d: %w: %d,%d is not inside %dx%d", step, ErrOutsideScreen, x, y, w, h)
+		runLog().Warn("point outside screen", "step", step, "x", x, "y", y, "w", w, "h", h)
+		return err
+	}
+	return nil
+}
+
+// click performs one step's clicks. A hold on a Presser waits through the
+// cancellable sleep and always releases the button, so a stop during a
+// long press lets go at once.
+func (f flight) click(ctx context.Context, step Step) error {
+	p, ok := f.clicker.(Presser)
+	if !ok || step.HoldMs <= 0 {
+		return f.clicker.Click(step.Button, step.EffectiveClicks(), step.HoldMs)
+	}
+	for n := 1; n <= step.EffectiveClicks(); n++ {
+		if err := p.Press(step.Button, n); err != nil {
+			return err
+		}
+		waitErr := f.sleep(ctx, time.Duration(step.HoldMs)*time.Millisecond)
+		if err := p.Release(step.Button, n); err != nil {
+			return err
+		}
+		if waitErr != nil {
+			runLog().Info("hold cut short", "button", step.Button, "hold_ms", step.HoldMs, "err", waitErr)
+			return waitErr
+		}
+	}
 	return nil
 }
 
@@ -348,11 +435,13 @@ func (f flight) endWait(ctx context.Context, err error, loop, index int, step St
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return f.halt(ctx, loop)
 	}
+	runLog().Warn("wait failed", "loop", loop, "step", index, "err", err)
 	f.emit(Event{Kind: EventError, Loop: loop, StepIndex: index, Step: step, Err: err})
 	return err
 }
 
 func (f flight) halt(ctx context.Context, loop int) error {
+	runLog().Info("run stopped", "loop", loop)
 	f.emit(Event{Kind: EventStopped, Loop: loop, StepIndex: -1})
 	return stopError(ctx)
 }

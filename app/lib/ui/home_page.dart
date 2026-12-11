@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../engine/click_engine.dart';
 import '../model/app_settings.dart';
+import '../model/run_settings.dart';
 import '../model/script.dart';
 import '../model/script_library.dart';
 import 'glass.dart';
@@ -206,6 +207,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
   }
 
+  /// Saves the editor's script to the library after checking the fields.
+  Future<String?> _saveCurrentToLibrary() async {
+    final problem = _settingsProblem();
+    if (problem != null) {
+      setState(() => _status = '無法存入腳本庫：$problem');
+      return null;
+    }
+    final script = _current();
+    return _saveToLibrary(script, status: '已存入腳本庫：${script.name}');
+  }
+
   Future<void> _openFromLibrary(LibraryEntry entry) async {
     AppLog.d(_tag, '從腳本庫開啟：${entry.id}');
     final script = await _library.load(entry.id);
@@ -387,6 +399,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     return int.tryParse(controller.text.trim()) ?? 0;
   }
 
+  /// First problem in the run settings fields, or null. Shown in the status
+  /// line so a blank or mistyped field never becomes "repeat forever, 0 ms".
+  String? _settingsProblem() => checkRunSettings(
+        repeat: _repeat.text,
+        defaultInterval: _defaultInterval.text,
+        loopInterval: _loopInterval.text,
+        startDelay: _startDelay.text,
+      );
+
   void _onEvent(EngineEvent ev) {
     AppLog.d(_tag, '引擎事件：${ev.kind} 迴圈 ${ev.loop} 步驟 ${ev.step} ${ev.message}');
     if (!mounted) return;
@@ -524,6 +545,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Future<void> _save() async {
     AppLog.d(_tag, '儲存腳本成檔案');
+    final problem = _settingsProblem();
+    if (problem != null) {
+      setState(() => _status = '無法儲存：$problem');
+      return;
+    }
     final script = _current();
     final initial = await _documentsDir();
     if (!mounted) return;
@@ -619,6 +645,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Future<void> _start() async {
     AppLog.d(_tag, '開始：${_rows.length} 步');
+    final problem = _settingsProblem();
+    if (problem != null) {
+      AppLog.w(_tag, '設定有誤，不開始：$problem');
+      setState(() => _status = problem);
+      return;
+    }
     final script = _current();
     final raw = jsonEncode(script.toJson());
     final invalid = await widget.engine.validate(raw);
@@ -1016,7 +1048,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         onSetDefault: _setDefault,
         onDelete: _deleteFromLibrary,
         onSaveCurrent: () async {
-          await _saveToLibrary(_current(), status: '已存入腳本庫：${_current().name}');
+          await _saveCurrentToLibrary();
         },
         onOpenFile: _open,
         onSaveFile: _save,
@@ -1215,7 +1247,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           entries: _entries,
           defaultId: _settings.defaultScript,
           canOpen: !_running,
-          onSave: () => _saveToLibrary(_current(), status: '已存入腳本庫：${_current().name}'),
+          onSave: () => _saveCurrentToLibrary(),
           onOpen: _openFromLibrary,
           onSetDefault: _setDefault,
           onDelete: _deleteFromLibrary,

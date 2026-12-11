@@ -10,7 +10,6 @@ import (
 	"syscall"
 
 	"image"
-	"image/png"
 
 	"github.com/click-spirit/click-spirit/core"
 	"github.com/click-spirit/click-spirit/core/imagematch"
@@ -246,5 +245,5 @@ func loadPNG(path string) (image.Image, error) {
 		return nil, err
 	}
 	defer f.Close()
-	return png.Decode(f)
+	return imagematch.DecodePNGFrom(f)
 }

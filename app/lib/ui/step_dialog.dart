@@ -7,12 +7,16 @@ import 'package:flutter/material.dart' hide Step;
 import 'package:path_provider/path_provider.dart';
 
 import '../engine/click_engine.dart';
+import '../model/run_settings.dart';
 import '../model/script.dart';
+import '../util/app_log.dart';
 import 'capture_dialog.dart';
 import 'glass.dart';
 import 'markers.dart';
 import 'png_crop.dart';
 import 'theme.dart';
+
+const _tag = 'StepDialog';
 
 Future<Step?> showStepEditor(
   BuildContext context, {
@@ -327,6 +331,11 @@ class _StepEditorDialogState extends State<StepEditorDialog> {
       setState(() => _error = '間隔、按住與重複必須是大於等於 0 的整數');
       return;
     }
+    if (hold > maxHoldMs) {
+      AppLog.w(_tag, '按住 $hold ms 超過上限');
+      setState(() => _error = '按住最多 $maxHoldMs 毫秒（60 秒），Android 不接受更長的手勢');
+      return;
+    }
     final x = _nonNegative(_x) ?? 0;
     final y = _nonNegative(_y) ?? 0;
     if (_kind == 'point' && (_nonNegative(_x) == null || _nonNegative(_y) == null)) {
@@ -480,6 +489,7 @@ class _StepEditorDialogState extends State<StepEditorDialog> {
                       ),
                       const SizedBox(height: 10),
                       GlassTextField(
+                        fieldKey: const Key('step-hold'),
                         controller: _hold,
                         keyboardType: TextInputType.number,
                         label: '按住（毫秒）',

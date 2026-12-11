@@ -1,12 +1,10 @@
 package core
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"fmt"
 	"image"
-	"image/png"
 	"os"
 	"strings"
 	"time"
@@ -47,7 +45,7 @@ func decodeTemplate(t Target) (image.Image, error) {
 		if err != nil {
 			return nil, fmt.Errorf("template_b64: %w", err)
 		}
-		img, err := png.Decode(bytes.NewReader(raw))
+		img, err := imagematch.DecodePNG(raw)
 		if err != nil {
 			return nil, fmt.Errorf("template png: %w", err)
 		}
@@ -61,7 +59,7 @@ func decodeTemplate(t Target) (image.Image, error) {
 		return nil, err
 	}
 	defer f.Close()
-	img, err := png.Decode(f)
+	img, err := imagematch.DecodePNGFrom(f)
 	if err != nil {
 		return nil, fmt.Errorf("template png: %w", err)
 	}

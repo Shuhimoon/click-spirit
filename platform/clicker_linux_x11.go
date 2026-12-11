@@ -65,6 +65,16 @@ static int csButton(Display *dpy, unsigned int button, int isPress) {
 	return rc;
 }
 
+static int csScreenSize(Display *dpy, int *w, int *h) {
+	if (dpy == NULL || w == NULL || h == NULL) {
+		return -1;
+	}
+	int screen = XDefaultScreen(dpy);
+	*w = XDisplayWidth(dpy, screen);
+	*h = XDisplayHeight(dpy, screen);
+	return 0;
+}
+
 static int csCursor(Display *dpy, int *x, int *y) {
 	if (dpy == NULL || x == NULL || y == NULL) {
 		return -1;
@@ -173,6 +183,8 @@ type x11Clicker struct {
 }
 
 var (
+	_ core.Presser        = (*x11Clicker)(nil)
+	_ core.ScreenSizer    = (*x11Clicker)(nil)
 	_ core.Clicker        = (*x11Clicker)(nil)
 	_ core.CursorLocator  = (*x11Clicker)(nil)
 	_ core.ScreenCapturer = (*x11Clicker)(nil)
@@ -220,6 +232,32 @@ func (c *x11Clicker) Click(b core.Button, count, holdMs int) error {
 	if count <= 0 {
 		count = 1
 	}
+	for i := 1; i <= count; i++ {
+		if err := c.Press(b, i); err != nil {
+			return err
+		}
+		if holdMs > 0 {
+			time.Sleep(time.Duration(holdMs) * time.Millisecond)
+		}
+		if err := c.Release(b, i); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Press holds b down. The runner pairs it with Release so a stop during a
+// long hold lets go at once.
+func (c *x11Clicker) Press(b core.Button, _ int) error {
+	return c.button(b, true)
+}
+
+// Release lets b go.
+func (c *x11Clicker) Release(b core.Button, _ int) error {
+	return c.button(b, false)
+}
+
+func (c *x11Clicker) button(b core.Button, down bool) error {
 	button, err := x11Button(b)
 	if err != nil {
 		return err
@@ -229,18 +267,30 @@ func (c *x11Clicker) Click(b core.Button, count, holdMs int) error {
 	if c.dpy == nil {
 		return errors.New("X11 display is closed")
 	}
-	for i := 0; i < count; i++ {
-		if C.csButton(c.dpy, C.uint(button), 1) <= 0 {
-			return errors.New("XTestFakeButtonEvent press failed")
-		}
-		if holdMs > 0 {
-			time.Sleep(time.Duration(holdMs) * time.Millisecond)
-		}
-		if C.csButton(c.dpy, C.uint(button), 0) <= 0 {
-			return errors.New("XTestFakeButtonEvent release failed")
-		}
+	press := 0
+	if down {
+		press = 1
 	}
+	if C.csButton(c.dpy, C.uint(button), C.int(press)) <= 0 {
+		platformLog().Warn("x11 button event failed", "button", b, "down", down)
+		return fmt.Errorf("XTestFakeButtonEvent failed (button %s, down %v)", b, down)
+	}
+	platformLog().Debug("x11 button", "button", b, "down", down)
 	return nil
+}
+
+// ScreenSize is the default screen's size in pixels.
+func (c *x11Clicker) ScreenSize() (int, int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.dpy == nil {
+		return 0, 0, errors.New("X11 display is closed")
+	}
+	var w, h C.int
+	if C.csScreenSize(c.dpy, &w, &h) != 0 {
+		return 0, 0, errors.New("screen size unavailable")
+	}
+	return int(w), int(h), nil
 }
 
 func (c *x11Clicker) CursorPos() (int, int, error) {

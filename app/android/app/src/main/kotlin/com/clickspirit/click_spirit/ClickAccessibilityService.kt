@@ -2,6 +2,7 @@ package com.clickspirit.click_spirit
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.annotation.SuppressLint
 import android.annotation.TargetApi
 import android.graphics.Bitmap
 import android.graphics.Path
@@ -23,6 +24,7 @@ import com.clickspirit.mobile.ScreenCapturer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.max
 
@@ -276,45 +278,138 @@ class ClickAccessibilityService : AccessibilityService(), GestureDispatcher, Cli
         }
     }
 
+    /** Bumped by [cancel]; a press started under an older value stops. */
+    private val cancelGen = AtomicLong(0)
+
+    override fun cancel() {
+        val gen = cancelGen.incrementAndGet()
+        Log.i(TAG, "cancel: ending the current press (gen $gen)")
+    }
+
+    override fun screenWidth(): Long = screenSize()?.first?.toLong() ?: 0L
+
+    override fun screenHeight(): Long = screenSize()?.second?.toLong() ?: 0L
+
+    /** Real screen size in the raw pixels dispatchGesture uses, or null. */
+    private fun screenSize(): Pair<Int, Int>? = try {
+        val wm = getSystemService(WINDOW_SERVICE) as? WindowManager
+        when {
+            wm == null -> null
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
+                val b = wm.maximumWindowMetrics.bounds
+                Pair(b.width(), b.height())
+            }
+            else -> {
+                val m = android.util.DisplayMetrics()
+                @Suppress("DEPRECATION")
+                wm.defaultDisplay.getRealMetrics(m)
+                Pair(m.widthPixels, m.heightPixels)
+            }
+        }
+    } catch (t: Throwable) {
+        Log.w(TAG, "screen size unavailable", t)
+        null
+    }
+
     override fun tap(x: Long, y: Long, durationMs: Long, count: Long): Boolean {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             Log.e(TAG, "Tap called on the main thread; refusing to block")
             return false
         }
+        val gen = cancelGen.get()
         val n = if (count < 1) 1 else count
-        val dur = max(1L, durationMs)
+        val systemMax = GestureDescription.getMaxGestureDuration()
+        val parts = HoldPlan.chunks(durationMs, systemMax, Build.VERSION.SDK_INT)
+        if (durationMs > parts.sum()) {
+            Log.w(TAG, "tap: hold $durationMs ms is longer than Android allows; using ${parts.sum()} ms")
+        }
+        Log.d(TAG, "tap: ($x,$y) hold=${parts.sum()} ms in ${parts.size} part(s) x$n")
         var i = 0L
         while (i < n) {
-            if (!dispatchOne(x.toFloat(), y.toFloat(), dur)) return false
+            if (cancelGen.get() != gen) {
+                Log.i(TAG, "tap: cancelled before press ${i + 1}/$n")
+                return false
+            }
+            if (!press(x.toFloat(), y.toFloat(), parts, gen)) return false
             i++
         }
         return true
     }
 
-    private fun dispatchOne(x: Float, y: Float, durationMs: Long): Boolean {
+    /**
+     * One press made of [parts] continued strokes. False if it failed or was
+     * cancelled. HoldPlan returns more than one part only on API 26+, where
+     * willContinue and continueStroke exist.
+     */
+    @SuppressLint("NewApi")
+    private fun press(x: Float, y: Float, parts: List<Long>, gen: Long): Boolean {
+        val path = Path().apply { moveTo(x, y) }
+        var prev: GestureDescription.StrokeDescription? = null
+        for ((index, part) in parts.withIndex()) {
+            val last = index == parts.size - 1
+            if (cancelGen.get() != gen) {
+                // Lift the finger where it is instead of leaving it down.
+                if (prev != null && Build.VERSION.SDK_INT >= HoldPlan.CONTINUE_API) {
+                    send(prev.continueStroke(path, 0, 1, false), 1)
+                }
+                Log.i(TAG, "press: cancelled after ${index} of ${parts.size} part(s)")
+                return false
+            }
+            val stroke = try {
+                when {
+                    parts.size == 1 -> GestureDescription.StrokeDescription(path, 0, part)
+                    prev == null -> GestureDescription.StrokeDescription(path, 0, part, true)
+                    else -> prev.continueStroke(path, 0, part, !last)
+                }
+            } catch (e: IllegalArgumentException) {
+                Log.e(TAG, "press: Android refused a $part ms stroke", e)
+                return false
+            }
+            if (!send(stroke, part)) {
+                Log.w(TAG, "press: part ${index + 1}/${parts.size} was not completed")
+                return false
+            }
+            prev = stroke
+        }
+        return true
+    }
+
+    /** Dispatches one stroke on the main thread and waits for it. */
+    private fun send(stroke: GestureDescription.StrokeDescription, durationMs: Long): Boolean {
         val latch = CountDownLatch(1)
         val ok = AtomicBoolean(false)
         mainHandler.post {
-            val path = Path().apply { moveTo(x, y) }
-            val stroke = GestureDescription.StrokeDescription(path, 0, max(1L, durationMs))
-            val gesture = GestureDescription.Builder().addStroke(stroke).build()
-            val dispatched = dispatchGesture(
-                gesture,
-                object : GestureResultCallback() {
-                    override fun onCompleted(gestureDescription: GestureDescription?) {
-                        ok.set(true)
-                        latch.countDown()
-                    }
+            try {
+                val gesture = GestureDescription.Builder().addStroke(stroke).build()
+                val dispatched = dispatchGesture(
+                    gesture,
+                    object : GestureResultCallback() {
+                        override fun onCompleted(gestureDescription: GestureDescription?) {
+                            ok.set(true)
+                            latch.countDown()
+                        }
 
-                    override fun onCancelled(gestureDescription: GestureDescription?) {
-                        latch.countDown()
-                    }
-                },
-                null,
-            )
-            if (!dispatched) latch.countDown()
+                        override fun onCancelled(gestureDescription: GestureDescription?) {
+                            Log.d(TAG, "send: gesture cancelled by the system")
+                            latch.countDown()
+                        }
+                    },
+                    null,
+                )
+                if (!dispatched) {
+                    Log.w(TAG, "send: dispatchGesture returned false")
+                    latch.countDown()
+                }
+            } catch (t: Throwable) {
+                // Never let a bad gesture crash the app on the main thread.
+                Log.e(TAG, "send: dispatchGesture threw", t)
+                latch.countDown()
+            }
         }
-        if (!latch.await(durationMs + 3000L, TimeUnit.MILLISECONDS)) return false
+        if (!latch.await(durationMs + 3000L, TimeUnit.MILLISECONDS)) {
+            Log.w(TAG, "send: no result after ${durationMs + 3000L} ms")
+            return false
+        }
         return ok.get()
     }
 

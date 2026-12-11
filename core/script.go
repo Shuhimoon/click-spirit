@@ -173,9 +173,8 @@ func (s *Script) Validate() error {
 	if len(s.Steps) == 0 {
 		return errors.New("steps must be non-empty")
 	}
-	if s.Version < 0 || s.Repeat < 0 || s.DefaultIntervalMs < 0 || s.LoopIntervalMs < 0 || s.StartDelayMs < 0 ||
-		(s.StartDelaySec != nil && (*s.StartDelaySec < 0 || *s.StartDelaySec > MaxStartDelaySec)) {
-		return errors.New("negative value")
+	if err := checkScriptNumbers(s); err != nil {
+		return err
 	}
 	if s.EmergencyHotkey != "" {
 		if _, err := ParseHotkey(s.EmergencyHotkey); err != nil {
@@ -194,8 +193,15 @@ func validateStep(i int, st Step) error {
 	if st.X < 0 || st.Y < 0 {
 		return fmt.Errorf("step %d: X and Y must be >= 0", i)
 	}
-	if st.IntervalMs < 0 || st.HoldMs < 0 || st.Repeat < 0 {
-		return fmt.Errorf("step %d: negative value", i)
+	switch {
+	case st.IntervalMs < 0:
+		return fmt.Errorf("step %d: interval_ms must be >= 0", i)
+	case st.HoldMs < 0:
+		return fmt.Errorf("step %d: hold_ms must be >= 0", i)
+	case st.HoldMs > MaxHoldMs:
+		return fmt.Errorf("step %d: hold_ms must be <= %d (Android gestures cannot be longer)", i, MaxHoldMs)
+	case st.Repeat < 0:
+		return fmt.Errorf("step %d: repeat must be >= 0", i)
 	}
 	if !st.Button.Valid() {
 		return fmt.Errorf("step %d: invalid button %q", i, st.Button)
@@ -257,12 +263,23 @@ func (s *Script) Marshal() ([]byte, error) {
 	return append(b, '\n'), nil
 }
 
-// Unmarshal parses script JSON.
+// Unmarshal parses script JSON. A file without a "repeat" key runs once:
+// Repeat 0 means "loop forever", and a hand-written script that simply
+// leaves the key out must not turn into an endless click loop.
 func Unmarshal(data []byte) (*Script, error) {
 	var s Script
 	if err := json.Unmarshal(data, &s); err != nil {
+		scriptLog().Warn("script json rejected", "err", err, "bytes", len(data))
 		return nil, err
 	}
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(data, &keys); err == nil {
+		if _, ok := keys["repeat"]; !ok {
+			scriptLog().Info("script has no repeat; running it once", "name", s.Name)
+			s.Repeat = 1
+		}
+	}
+	scriptLog().Debug("script parsed", "name", s.Name, "steps", len(s.Steps), "repeat", s.Repeat)
 	return &s, nil
 }
 
@@ -301,6 +318,15 @@ func NewSample() *Script {
 	}
 }
 
+// MaxHoldMs is the longest press a step may hold. Android's accessibility
+// gestures cannot be longer than 60 s, so desktop scripts share the limit.
+const MaxHoldMs = 60000
+
+// MinInfiniteGapMs is the shortest wait after a click in an endless script
+// (Repeat 0). It keeps a script with every interval at 0 from firing
+// thousands of clicks per second, which leaves no time to reach Stop.
+const MinInfiniteGapMs = 10
+
 // DefaultStartDelaySec is the countdown used when start_delay_s is missing.
 const DefaultStartDelaySec = 3
 
@@ -324,3 +350,21 @@ func intPtr(n int) *int { return &n }
 
 // StartDelay returns a pointer for Script.StartDelaySec literals.
 func StartDelay(sec int) *int { return &sec }
+
+func checkScriptNumbers(s *Script) error {
+	switch {
+	case s.Version < 0:
+		return errors.New("version must be >= 0")
+	case s.Repeat < 0:
+		return errors.New("repeat must be >= 0 (0 loops forever)")
+	case s.DefaultIntervalMs < 0:
+		return errors.New("default_interval_ms must be >= 0")
+	case s.LoopIntervalMs < 0:
+		return errors.New("loop_interval_ms must be >= 0")
+	case s.StartDelayMs < 0:
+		return errors.New("start_delay_ms must be >= 0")
+	case s.StartDelaySec != nil && (*s.StartDelaySec < 0 || *s.StartDelaySec > MaxStartDelaySec):
+		return fmt.Errorf("start_delay_s must be 0..%d", MaxStartDelaySec)
+	}
+	return nil
+}

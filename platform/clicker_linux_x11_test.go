@@ -3,9 +3,12 @@
 package platform
 
 import (
+	"context"
 	"image"
 	"os"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/click-spirit/click-spirit/core"
 )
@@ -92,5 +95,59 @@ func TestX11MoveAndCapture(t *testing.T) {
 	}
 	if rgba.RGBAAt(0, 0).A != 255 {
 		t.Fatal("expected opaque pixel")
+	}
+}
+
+// TestX11HoldStopsAtOnce checks that stopping during a long hold lets the
+// button go right away. Same xvfb-run setup as TestX11MoveAndCapture.
+func TestX11HoldStopsAtOnce(t *testing.T) {
+	if os.Getenv("CLICK_SPIRIT_X11_TEST") != "1" {
+		t.Skip("set CLICK_SPIRIT_X11_TEST=1 under xvfb-run")
+	}
+	disp := os.Getenv("DISPLAY")
+	if disp == "" || forbiddenSharedDisplay(disp) {
+		t.Fatalf("need a private DISPLAY, got %q", disp)
+	}
+	t.Setenv("CLICK_SPIRIT_BACKEND", "x11")
+	clicker, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, ok := clicker.(interface{ Close() error }); ok {
+		defer c.Close()
+	}
+	sz, ok := clicker.(core.ScreenSizer)
+	if !ok {
+		t.Fatal("x11 clicker is not a ScreenSizer")
+	}
+	w, h, err := sz.ScreenSize()
+	if err != nil || w <= 0 || h <= 0 {
+		t.Fatalf("screen %dx%d %v", w, h, err)
+	}
+	if _, ok := clicker.(core.Presser); !ok {
+		t.Fatal("x11 clicker is not a Presser")
+	}
+
+	s := &core.Script{Version: 1, Repeat: 1, StartDelaySec: core.StartDelay(0), Steps: []core.Step{{X: 5, Y: 5, Button: core.ButtonLeft, HoldMs: 30000}}}
+	r := &core.Runner{Clicker: clicker}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	start := time.Now()
+	go func() { done <- r.Run(ctx, s) }()
+	time.Sleep(300 * time.Millisecond)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("run did not stop within 3s of cancel during a 30s hold")
+	}
+	if took := time.Since(start); took > 3*time.Second {
+		t.Fatalf("stop took %v", took)
+	}
+
+	// Off-screen point is refused.
+	s2 := &core.Script{Version: 1, Repeat: 1, StartDelaySec: core.StartDelay(0), Steps: []core.Step{{X: w + 50, Y: 5, Button: core.ButtonLeft}}}
+	if err := r.Run(context.Background(), s2); err == nil || !strings.Contains(err.Error(), "not inside") {
+		t.Fatalf("off-screen err = %v", err)
 	}
 }

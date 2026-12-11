@@ -3,7 +3,6 @@ package engine
 import (
 	"encoding/json"
 	"errors"
-	"image/png"
 	"math/rand/v2"
 	"os"
 	"strings"
@@ -185,7 +184,7 @@ func (e *Engine) MatchImage(templatePath string, threshold float64) string {
 		return (imagematch.Hit{Error: err.Error()}).JSON()
 	}
 	defer f.Close()
-	templ, err := png.Decode(f)
+	templ, err := imagematch.DecodePNGFrom(f)
 	if err != nil {
 		return (imagematch.Hit{Error: err.Error()}).JSON()
 	}

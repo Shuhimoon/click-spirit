@@ -49,13 +49,20 @@ class ScriptSettingsFields extends StatelessWidget {
           runSpacing: gap,
           children: [
             box(GlassTextField(controller: name, label: '腳本名稱'), full: true),
-            box(GlassTextField(controller: repeat, label: '重複次數（0 代表無限）', keyboardType: TextInputType.number)),
             box(GlassTextField(
+              fieldKey: const Key('repeat'),
+              controller: repeat,
+              label: '重複次數（0 代表無限）',
+              keyboardType: TextInputType.number,
+            )),
+            box(GlassTextField(
+              fieldKey: const Key('default-interval'),
               controller: defaultInterval,
               label: '預設間隔（毫秒）',
               keyboardType: TextInputType.number,
             )),
             box(GlassTextField(
+              fieldKey: const Key('loop-interval'),
               controller: loopInterval,
               label: '迴圈間隔（毫秒）',
               keyboardType: TextInputType.number,

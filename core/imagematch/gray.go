@@ -5,8 +5,11 @@ package imagematch
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"image"
 	"image/png"
+	"io"
 )
 
 // Gray is a row-major grayscale image. Pixels are 0..255.
@@ -48,7 +51,28 @@ func luma8(r, g, b uint32) uint32 {
 
 // DecodePNG decodes a PNG blob.
 func DecodePNG(data []byte) (image.Image, error) {
-	return png.Decode(bytes.NewReader(data))
+	return DecodePNGFrom(bytes.NewReader(data))
+}
+
+// MaxPixels is the largest PNG (width x height) DecodePNG accepts: a bit
+// more than an 8K screen. A small file can declare a huge size; decoding it
+// would exhaust memory and crash the app, so it is refused up front.
+const MaxPixels = 36_000_000
+
+// ErrTooLarge is returned for PNGs larger than MaxPixels.
+var ErrTooLarge = errors.New("png too large")
+
+// DecodePNGFrom reads a PNG from r after checking its declared size.
+func DecodePNGFrom(r io.Reader) (image.Image, error) {
+	var head bytes.Buffer
+	cfg, err := png.DecodeConfig(io.TeeReader(r, &head))
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > MaxPixels {
+		return nil, fmt.Errorf("%w: %dx%d (limit %d pixels)", ErrTooLarge, cfg.Width, cfg.Height, MaxPixels)
+	}
+	return png.Decode(io.MultiReader(&head, r))
 }
 
 func downsample(g *Gray) *Gray {

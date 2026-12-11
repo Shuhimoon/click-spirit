@@ -128,6 +128,8 @@ type uinputClicker struct {
 var (
 	_ core.Clicker       = (*uinputClicker)(nil)
 	_ core.CursorLocator = (*uinputClicker)(nil)
+	_ core.Presser       = (*uinputClicker)(nil)
+	_ core.ScreenSizer   = (*uinputClicker)(nil)
 )
 
 // newUinput reads CLICK_SPIRIT_SCREEN=WxH and opens /dev/uinput.
@@ -285,33 +287,58 @@ func (u *uinputClicker) Click(b core.Button, count, holdMs int) error {
 	if count <= 0 {
 		count = 1
 	}
+	for i := 1; i <= count; i++ {
+		if err := u.Press(b, i); err != nil {
+			return err
+		}
+		if holdMs > 0 {
+			time.Sleep(time.Duration(holdMs) * time.Millisecond)
+		}
+		if err := u.Release(b, i); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Press moves to the remembered point and holds b down.
+func (u *uinputClicker) Press(b core.Button, _ int) error {
 	code, err := uinputButton(b)
 	if err != nil {
 		return err
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	for i := 0; i < count; i++ {
-		if err := u.emitAbs(u.x, u.y); err != nil {
-			return err
-		}
-		if err := u.emit(evKey, code, 1); err != nil {
-			return err
-		}
-		if err := u.syncReport(); err != nil {
-			return err
-		}
-		if holdMs > 0 {
-			time.Sleep(time.Duration(holdMs) * time.Millisecond)
-		}
-		if err := u.emit(evKey, code, 0); err != nil {
-			return err
-		}
-		if err := u.syncReport(); err != nil {
-			return err
-		}
+	if err := u.emitAbs(u.x, u.y); err != nil {
+		return err
 	}
-	return nil
+	if err := u.emit(evKey, code, 1); err != nil {
+		platformLog().Warn("uinput press failed", "button", b, "err", err)
+		return err
+	}
+	platformLog().Debug("uinput press", "button", b, "x", u.x, "y", u.y)
+	return u.syncReport()
+}
+
+// Release lets b go.
+func (u *uinputClicker) Release(b core.Button, _ int) error {
+	code, err := uinputButton(b)
+	if err != nil {
+		return err
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if err := u.emit(evKey, code, 0); err != nil {
+		platformLog().Warn("uinput release failed", "button", b, "err", err)
+		return err
+	}
+	platformLog().Debug("uinput release", "button", b)
+	return u.syncReport()
+}
+
+// ScreenSize is the size the virtual pointer was created with.
+func (u *uinputClicker) ScreenSize() (int, int, error) {
+	return u.width, u.height, nil
 }
 
 // CursorPos is unsupported. Wayland does not give this device a pointer to read.
