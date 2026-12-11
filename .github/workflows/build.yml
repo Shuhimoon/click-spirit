@@ -200,9 +200,29 @@ jobs:
           gomobile init
       - name: Build AAR
         run: bash scripts/build-android-aar.sh
-      - name: Flutter APK (release, debug-signed)
+      - name: Release signing (your key from secrets, else debug key)
+        env:
+          CLICK_SPIRIT_KEYSTORE_BASE64: ${{ secrets.CLICK_SPIRIT_KEYSTORE_BASE64 }}
+          CLICK_SPIRIT_KEYSTORE_PASSWORD: ${{ secrets.CLICK_SPIRIT_KEYSTORE_PASSWORD }}
+          CLICK_SPIRIT_KEY_ALIAS: ${{ secrets.CLICK_SPIRIT_KEY_ALIAS }}
+          CLICK_SPIRIT_KEY_PASSWORD: ${{ secrets.CLICK_SPIRIT_KEY_PASSWORD }}
+        run: |
+          bash scripts/android-release-signing_test.sh
+          bash scripts/android-release-signing.sh "$RUNNER_TEMP/signing"
+      - name: Flutter APK (release)
         working-directory: app
+        env:
+          CLICK_SPIRIT_KEYSTORE_PASSWORD: ${{ secrets.CLICK_SPIRIT_KEYSTORE_PASSWORD }}
+          CLICK_SPIRIT_KEY_ALIAS: ${{ secrets.CLICK_SPIRIT_KEY_ALIAS }}
+          CLICK_SPIRIT_KEY_PASSWORD: ${{ secrets.CLICK_SPIRIT_KEY_PASSWORD }}
         run: flutter build apk --release --no-tree-shake-icons
+      - name: Show which key signed the APK
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          "$SDK/build-tools/36.0.0/apksigner" verify --print-certs app/build/app/outputs/flutter-apk/app-release.apk | grep -i "certificate DN" | tee signer.txt
+          if grep -q "CN=Android Debug" signer.txt; then
+            echo "::warning title=Debug-signed APK::This APK is signed with the debug key. Add the release keystore secrets (see README) before publishing."
+          fi
       - name: Android unit tests (JUnit)
         working-directory: app/android
         run: |

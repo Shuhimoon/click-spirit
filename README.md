@@ -362,6 +362,34 @@ cd app && flutter build apk --no-tree-shake-icons
 
 AAR 輸出到 `app/android/app/libs/clickspirit.aar`。Java 套件是 `com.clickspirit.mobile`。`minSdk` 為 24，因為 `dispatchGesture` 從 API 24 才有。
 
+#### 用自己的金鑰簽正式版 APK
+
+沒有設定金鑰時，正式版 APK 會用 **debug 金鑰** 簽名（建置記錄會有警告）。debug 簽的 APK 可以自己安裝測試，但不適合發佈：每台電腦的 debug 金鑰不同，換一台電腦建置就無法覆蓋更新。金鑰要你自己產生、自己保管，本專案不會替你產生或上傳任何金鑰。
+
+1. 在自己的電腦產生金鑰（只做一次，檔案和密碼請備份好，遺失就無法再更新同一個 App）：
+
+   ```bash
+   keytool -genkeypair -v -keystore click-spirit-release.jks -alias click-spirit \
+     -keyalg RSA -keysize 4096 -validity 10000
+   ```
+
+2. 本機建置：在 `app/android/key.properties`（已在 `.gitignore`，不會被提交）寫入
+
+   ```
+   storeFile=/完整路徑/click-spirit-release.jks
+   storePassword=你的金鑰庫密碼
+   keyAlias=click-spirit
+   keyPassword=你的金鑰密碼
+   ```
+
+   或改用環境變數 `CLICK_SPIRIT_KEYSTORE_PATH`、`CLICK_SPIRIT_KEYSTORE_PASSWORD`、`CLICK_SPIRIT_KEY_ALIAS`、`CLICK_SPIRIT_KEY_PASSWORD`（環境變數優先）。
+
+3. GitHub Actions：到 repo 的 Settings → Secrets and variables → Actions 新增四個 secret：
+   - `CLICK_SPIRIT_KEYSTORE_BASE64`：`base64 -w0 click-spirit-release.jks` 的輸出（macOS 用 `base64 -i click-spirit-release.jks`）
+   - `CLICK_SPIRIT_KEYSTORE_PASSWORD`、`CLICK_SPIRIT_KEY_ALIAS`、`CLICK_SPIRIT_KEY_PASSWORD`
+
+   建置會用 `scripts/android-release-signing.sh` 把金鑰解到暫存資料夾再簽名，最後用 `apksigner` 印出簽名者；還是 debug 金鑰時會在建置頁面顯示警告。只填了一部分的 secret 會讓建置直接失敗，不會默默退回 debug 金鑰。
+
 ## 權限
 
 - **Windows**：輸入走 `SendInput`。完整性較高的視窗（例如以系統管理員身分執行的程式）會被 UIPI 擋住，一般權限的行程點不到。多螢幕座標以虛擬桌面（`SM_XVIRTUALSCREEN` 到 `SM_CYVIRTUALSCREEN`）歸一化。程式會盡量開啟 per-monitor DPI awareness。

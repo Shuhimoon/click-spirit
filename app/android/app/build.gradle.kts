@@ -1,7 +1,46 @@
+import java.io.FileInputStream
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+// Release signing. Your own key comes from, in order:
+//  1. environment variables CLICK_SPIRIT_KEYSTORE_PATH, CLICK_SPIRIT_KEYSTORE_PASSWORD,
+//     CLICK_SPIRIT_KEY_ALIAS and CLICK_SPIRIT_KEY_PASSWORD (CI sets these from secrets
+//     with scripts/android-release-signing.sh), or
+//  2. android/key.properties with storeFile, storePassword, keyAlias, keyPassword.
+// With neither, the release APK is signed with the debug key and the build says so.
+val keyProps = Properties().apply {
+    val f = rootProject.file("key.properties")
+    if (f.exists()) FileInputStream(f).use { load(it) }
+}
+
+fun signingValue(env: String, prop: String): String? =
+    System.getenv(env)?.takeIf { it.isNotBlank() } ?: keyProps.getProperty(prop)?.takeIf { it.isNotBlank() }
+
+val releaseStore = signingValue("CLICK_SPIRIT_KEYSTORE_PATH", "storeFile")
+val releaseStorePassword = signingValue("CLICK_SPIRIT_KEYSTORE_PASSWORD", "storePassword")
+val releaseKeyAlias = signingValue("CLICK_SPIRIT_KEY_ALIAS", "keyAlias")
+val releaseKeyPassword = signingValue("CLICK_SPIRIT_KEY_PASSWORD", "keyPassword")
+val hasReleaseKey = releaseStore != null
+if (hasReleaseKey) {
+    val missing = listOfNotNull(
+        "store password".takeIf { releaseStorePassword == null },
+        "key alias".takeIf { releaseKeyAlias == null },
+        "key password".takeIf { releaseKeyPassword == null },
+    )
+    if (missing.isNotEmpty()) {
+        throw GradleException("Release keystore is set but missing: ${missing.joinToString()}")
+    }
+    if (!file(releaseStore!!).exists()) {
+        throw GradleException("Release keystore not found: $releaseStore")
+    }
+    logger.lifecycle("click-spirit: release APK will be signed with your keystore")
+} else {
+    logger.warn("click-spirit: no release keystore; the release APK is signed with the DEBUG key (see README)")
 }
 
 android {
@@ -34,11 +73,24 @@ android {
         unitTests.isReturnDefaultValues = true
     }
 
+    signingConfigs {
+        if (hasReleaseKey) {
+            create("release") {
+                storeFile = file(releaseStore!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseKey) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 }
