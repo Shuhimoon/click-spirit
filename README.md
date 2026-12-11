@@ -74,7 +74,9 @@ click-spirit/
 | `circle` | 在圓盤 `(cx, cy, r)` 內均勻抽一個整數像素。極角 `2πu1`，半徑 `R*sqrt(u2)`，四捨五入後小於 0 的座標會夾到 0 |
 | `image` | 在截圖裡做灰階零均值正規化互相關（ZNCC），點在命中框的中心再加上 `offset_x`、`offset_y` |
 
-找圖欄位：`template`（PNG 路徑）或 `template_b64`（可含 data URL）。`threshold` 省略或 `0` 時是 `0.9`，範圍 `0..1`。`region` 是 `{x,y,w,h}`，省略或寬高不大於 0 就搜全圖。`on_not_found` 是 `skip`（預設，不點但仍等間隔）、`wait`（在 `timeout_ms` 內每 `poll_ms` 再截一次，逾時失敗；`poll_ms` 省略是 100）或 `stop`（立刻失敗）。沒有注入截圖來源時，找圖步驟會失敗並說明缺少 capturer。
+找圖欄位：`template`（PNG 或 JPEG 路徑；相對路徑從腳本檔所在的資料夾找）或 `template_b64`（可含 data URL）。`threshold` 省略或 `0` 時是 `0.9`，範圍 `0..1`。`region` 是 `{x,y,w,h}`，省略或寬高不大於 0 就搜全圖；整個範圍都在螢幕外時當成找不到，不會改搜全螢幕。`on_not_found` 是 `skip`（預設，不點但仍等間隔）、`wait`（在 `timeout_ms` 內每 `poll_ms` 再截一次，逾時失敗；`wait` 一定要填大於 0 的 `timeout_ms`，`poll_ms` 省略是 100）或 `stop`（立刻失敗）。不能截圖的平台（Windows、macOS、Linux uinput）會在第一下點擊之前就停下並說明。錯誤訊息都是中文，步驟從第 1 步開始算。
+
+腳本檔可以有 UTF-8 BOM（Windows 記事本會加）。同一個欄位寫兩次、或腳本後面還有其他內容時會被拒絕。`start_delay_ms` 最多 3600000（1 小時）。
 
 ```json
 {
@@ -224,15 +226,18 @@ Wayland 或沒有 RECORD 時走 evdev。指標裝置要有 `BTN_LEFT`。evdev �
 指令列：
 
 ```bash
-go run ./cmd/clicker sample -o sample.json
-go run ./cmd/clicker validate sample.json
-go run ./cmd/clicker run -dry-run sample.json
+go run ./cmd/clicker sample -o sample.json        # 檔案已存在時不覆寫，要覆寫加 -f
+go run ./cmd/clicker validate sample.json         # 也會打開找圖的模板圖片
+go run ./cmd/clicker run -dry-run sample.json     # 會用偵測到的螢幕大小檢查座標
+go run ./cmd/clicker run -dry-run -screen 1080x2400 sample.json
 go run ./cmd/clicker run sample.json    # 需要桌面後端（Windows、macOS，或 Linux 的 X11 / uinput）
 go run ./cmd/clicker pos                # 印出游標；uinput 不支援，會失敗
 go run ./cmd/clicker match -threshold 0.9 btn.png screen.png
 ```
 
-`run` 在非 dry-run 且腳本有 `emergency_hotkey` 時會武裝該熱鍵。`match` 在兩張 PNG 上找圖並印 JSON，找到且沒有錯誤時結束碼為 0。
+`run` 在非 dry-run 且腳本有 `emergency_hotkey` 時會武裝該熱鍵。`match` 在兩張圖（PNG 或 JPEG）上找圖並印 JSON，找到且沒有錯誤時結束碼為 0。
+
+結束碼：0 完成、1 錯誤、2 用法不對、130 被 Ctrl+C 停止。沒加 `-v` 時只印中文訊息，不印 log；`-v` 顯示一般 log，`-vv` 再加 debug log。
 
 Windows 執行檔：
 
@@ -404,7 +409,7 @@ GitHub 建置會依 CPU 產生三個 APK：`click-spirit-arm64-v8a.apk`（近幾
   ```
 
   規則放進 `/etc/udev/rules.d/99-uinput.rules` 後重新載入 udev，或重新登入讓群組生效。沒有這個權限時，開裝置會失敗，錄製錯誤會說明要加入 `input` 群組。座標範圍要設 `CLICK_SPIRIT_SCREEN=WxH`。evdev 在 Wayland 上的座標是近似值。在同時有 `DISPLAY` 與 `WAYLAND_DISPLAY` 的 XWayland 環境，點擊、錄製與熱鍵預設仍走 X11。
-- **Android**：使用者要在系統設定裡啟用「點擊精靈」無障礙服務，且服務宣告 `canPerformGestures`。點擊是 `GestureDescription` 的點下手勢，不區分滑鼠左右鍵。「錄影轉腳本」用 `FOREGROUND_SERVICE_MEDIA_PROJECTION` 的前景服務 `ScreenRecordService`，每次錄影系統都會要求授權。找圖與「從螢幕裁切」「測試比對」用無障礙服務的 `takeScreenshot`（服務宣告 `canTakeScreenshot`），需要 **Android 11（API 30）以上**；較舊的 Android 找圖步驟會失敗並說明原因。從舊版更新後，若截圖出現「沒有截圖權限」，請到系統設定把點擊精靈的無障礙服務關掉再打開一次，讓系統套用新的截圖權限。
+- **Android**：使用者要在系統設定裡啟用「點擊精靈」無障礙服務，且服務宣告 `canPerformGestures`。點擊是 `GestureDescription` 的點下手勢，不區分滑鼠左右鍵。「錄影轉腳本」用 `FOREGROUND_SERVICE_MEDIA_PROJECTION` 的前景服務 `ScreenRecordService`，每次錄影系統都會要求授權。Android 13（API 33）以上第一次錄影前會先問一次「通知」權限（`POST_NOTIFICATIONS`），讓錄影中的常駐通知看得到；拒絕也能錄。找圖與「從螢幕裁切」「測試比對」用無障礙服務的 `takeScreenshot`（服務宣告 `canTakeScreenshot`），需要 **Android 11（API 30）以上**；較舊的 Android 找圖步驟會失敗並說明原因。從舊版更新後，若截圖出現「沒有截圖權限」，請到系統設定把點擊精靈的無障礙服務關掉再打開一次，讓系統套用新的截圖權限。
 
 介面是繁體中文，用柔和的薄荷綠主題（淺色與深色），按鈕、輸入框與卡片都是圓角。
 
