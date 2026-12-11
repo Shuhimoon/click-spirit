@@ -1,6 +1,7 @@
 package imagematch
 
 import (
+	"context"
 	"errors"
 	"image"
 	"log/slog"
@@ -45,6 +46,12 @@ type ScaledResult struct {
 // error at any scale. When no scale fits in the region, the scale-1 error is
 // returned.
 func FindBestScaled(screen, templ *Gray, region image.Rectangle, threshold float64, scales []float64) (ScaledResult, error) {
+	return FindBestScaledContext(context.Background(), screen, templ, region, threshold, scales)
+}
+
+// FindBestScaledContext is FindBestScaled that stops with ctx.Err() as soon as
+// ctx is cancelled.
+func FindBestScaledContext(ctx context.Context, screen, templ *Gray, region image.Rectangle, threshold float64, scales []float64) (ScaledResult, error) {
 	if threshold <= 0 {
 		threshold = DefaultThreshold
 	}
@@ -58,7 +65,7 @@ func FindBestScaled(screen, templ *Gray, region image.Rectangle, threshold float
 		t := templ
 		if s != 1 {
 			if templ == nil {
-				return errors.New("empty template")
+				return errors.New("模板圖片是空的")
 			}
 			w := int(math.Round(float64(templ.W) * s))
 			h := int(math.Round(float64(templ.H) * s))
@@ -68,11 +75,11 @@ func FindBestScaled(screen, templ *Gray, region image.Rectangle, threshold float
 			}
 			t = Resize(templ, w, h)
 		}
-		find := FindBest
-		if s != 1 {
-			find = findBestQuick
+		r, err := FindBestContext(ctx, screen, t, region)
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			log.Debug("search cancelled", "scale", s)
+			return err
 		}
-		r, err := find(screen, t, region)
 		if err != nil {
 			log.Debug("scale skipped", "scale", s, "err", err)
 			if firstErr == nil {
@@ -106,7 +113,7 @@ func FindBestScaled(screen, templ *Gray, region image.Rectangle, threshold float
 	}
 	if best.Score < -1 {
 		if firstErr == nil {
-			firstErr = errors.New("template does not fit in the search region")
+			firstErr = ErrTemplateTooBig
 		}
 		return ScaledResult{}, firstErr
 	}
