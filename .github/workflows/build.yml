@@ -207,7 +207,7 @@ jobs:
         working-directory: app/android
         run: |
           chmod +x gradlew
-          ./gradlew :app:testReleaseUnitTest --console=plain
+          ./gradlew :app:testDebugUnitTest --console=plain
       - name: Rename APK
         run: cp app/build/app/outputs/flutter-apk/app-release.apk click-spirit.apk
       - uses: actions/upload-artifact@v4
