@@ -152,7 +152,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     await widget.engine.setBubbleVisible(on);
     await _saveSettings(_settings.copyWith(showBubble: on));
     if (!mounted) return;
-    setState(() => _status = on ? '小浮窗已顯示' : '小浮窗已隱藏');
+    setState(() {
+      if (on && widget.enableAccessibility && _a11y != true) {
+        _status = '小浮窗會在啟用無障礙服務後出現';
+      } else {
+        _status = on ? '小浮窗已顯示' : '小浮窗已隱藏';
+      }
+    });
   }
 
   Future<void> _refreshLibrary() async {
@@ -431,7 +437,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     try {
       final ok = await widget.engine.accessibilityTrusted();
       if (!mounted) return;
+      final wasOff = _a11y != true;
       setState(() => _a11y = ok);
+      // The bubble needs the accessibility service: show it once the user
+      // has turned the service on (it may have been off at launch).
+      if (ok && wasOff && _hasBubble && _settings.showBubble) {
+        await widget.engine.setBubbleVisible(true);
+      }
     } catch (_) {
       if (!mounted) return;
       setState(() => _a11y = false);

@@ -49,8 +49,10 @@ class FakeClickEngine implements ClickEngine {
   @override
   Future<CursorPos?> cursorPos() async => null;
 
+  bool a11y = false;
+
   @override
-  Future<bool> accessibilityTrusted() async => false;
+  Future<bool> accessibilityTrusted() async => a11y;
 
   @override
   Future<void> openAccessibilitySettings() async {}

@@ -115,7 +115,7 @@ click-spirit/
 
 `core/imagematch` 是純 Go，沒有 OpenCV、也沒有 cgo。影像先轉成灰階（Rec.601），再用積分圖算零均值正規化互相關。分數在 -1 到 1。模板沒有對比時會失敗。畫面夠大時會先做 2 倍縮小的粗搜，再在附近細搜；粗搜分數太低或細搜明顯變差時改回全圖掃描。`FindAll` 用門檻加非最大抑制。
 
-不支援縮放與旋轉。模板要與畫面上的圖一樣大、一樣正。亮度小幅變化與輕微雜訊仍可命中，因為 ZNCC 對亮度平移與縮放不敏感。
+不支援縮放與旋轉。模板要與畫面上的圖一樣大、一樣正。Android 上請用「從螢幕裁切」在同一支手機截模板，大小才會一致；截圖時點擊標記與小浮窗會先暫時隱藏，不會被截進去。系統限制無障礙截圖約每 0.35 秒一次，所以 `poll_ms` 小於這個值時實際輪詢會變慢。亮度小幅變化與輕微雜訊仍可命中，因為 ZNCC 對亮度平移與縮放不敏感。
 
 ### 錄製與回放
 
@@ -180,6 +180,7 @@ Wayland 或沒有 RECORD 時走 evdev。指標裝置要有 `BTN_LEFT`。evdev �
 
 - **Linux X11**：重新擷取整個螢幕，以 1:1 全螢幕凍結畫面顯示，加上十字準星、8 倍放大鏡與即時座標。點一下（放開時）取得座標；圓形模式按住圓心拖曳出半徑，標籤顯示「圓心 x, y · r=R」。Esc 或右鍵取消，2 分鐘沒動作自動取消。回傳的是 XTest 點擊用的同一組根視窗座標（`core.ScreenGeometry` 處理原點與縮放）。
 - **Android**：無障礙服務加上一層全螢幕、可觸控的 `TYPE_ACCESSIBILITY_OVERLAY`，以 `rawX/rawY`（與 `dispatchGesture` 相同的實體像素）回報座標，完成後自動移除並回到 App。右上 ✕ 或返回鍵取消。需要先啟用無障礙服務。
+- **Android 從螢幕裁切（找圖模板）**：App 先退到背景，無障礙服務截一張實體像素的全螢幕圖（Android 11 以上），再回到 App 讓你框選模板。「測試比對」也一樣先退到背景截圖再比對。請先打開要自動化的 App，再切回點擊精靈操作。
 - **Windows / macOS / Linux Wayland**：尚未有原生選取層，會退回 App 內的截圖選取畫面（這些平台目前沒有截圖時會顯示錯誤）。
 
 ### 延遲啟動（幾秒後開始此腳本）
@@ -373,9 +374,9 @@ AAR 輸出到 `app/android/app/libs/clickspirit.aar`。Java 套件是 `com.click
   ```
 
   規則放進 `/etc/udev/rules.d/99-uinput.rules` 後重新載入 udev，或重新登入讓群組生效。沒有這個權限時，開裝置會失敗，錄製錯誤會說明要加入 `input` 群組。座標範圍要設 `CLICK_SPIRIT_SCREEN=WxH`。evdev 在 Wayland 上的座標是近似值。在同時有 `DISPLAY` 與 `WAYLAND_DISPLAY` 的 XWayland 環境，點擊、錄製與熱鍵預設仍走 X11。
-- **Android**：使用者要在系統設定裡啟用「點擊精靈」無障礙服務，且服務宣告 `canPerformGestures`。點擊是 `GestureDescription` 的點下手勢，不區分滑鼠左右鍵。「錄影轉腳本」用 `FOREGROUND_SERVICE_MEDIA_PROJECTION` 的前景服務 `ScreenRecordService`，每次錄影系統都會要求授權。找圖用的 `ScreenCaptureHelper` 仍只是接上與釋放 MediaProjection 的空殼。
+- **Android**：使用者要在系統設定裡啟用「點擊精靈」無障礙服務，且服務宣告 `canPerformGestures`。點擊是 `GestureDescription` 的點下手勢，不區分滑鼠左右鍵。「錄影轉腳本」用 `FOREGROUND_SERVICE_MEDIA_PROJECTION` 的前景服務 `ScreenRecordService`，每次錄影系統都會要求授權。找圖與「從螢幕裁切」「測試比對」用無障礙服務的 `takeScreenshot`（服務宣告 `canTakeScreenshot`），需要 **Android 11（API 30）以上**；較舊的 Android 找圖步驟會失敗並說明原因。從舊版更新後，若截圖出現「沒有截圖權限」，請到系統設定把點擊精靈的無障礙服務關掉再打開一次，讓系統套用新的截圖權限。
 
-介面是繁體中文。步驟可以新增、編輯、刪除、拖曳排序。桌面的「擷取座標」會倒數 3 秒再讀游標。Android 提供「開啟無障礙設定」與啟用狀態。腳本用系統檔案選擇器開啟與儲存。
+介面是繁體中文。步驟可以新增、編輯、刪除、拖曳排序。桌面的「擷取座標」會倒數 3 秒再讀游標。Android 提供「開啟無障礙設定」與啟用狀態；在 App 裡按「開始」後，App 會自動退到背景，讓點擊落在底下要自動化的 App（先打開目標 App 再切回點擊精靈按開始，或直接用小浮窗的「開始腳本」）。沒啟用無障礙服務時，開始會顯示要先啟用的提示。腳本用系統檔案選擇器開啟與儲存。
 
 ## 待決事項
 
@@ -385,10 +386,9 @@ AAR 輸出到 `app/android/app/libs/clickspirit.aar`。Java 套件是 `com.click
 
 - 桌面事件要繼續用 FFI 輪詢 `CS_PollEvent`，還是改成 `NativeCallable` 由 Go 直接回呼 Dart。
 - macOS 全域熱鍵仍缺 `CGEventTap`（需要輔助使用權限）。Linux 有 X11 時用 `XGrabKey`，否則用 evdev。Windows 用 `RegisterHotKey`，Android 用 `EmergencyStop`。
-- Android 座標擷取要用懸浮窗，還是用 MediaProjection 截圖後讓使用者點選。找圖本體已可吃 Kotlin 傳來的 PNG。
 - DPI 與多螢幕的座標縮放還沒有完整規格。腳本目前要求 X、Y 大於等於 0，虛擬桌面原點為負的螢幕會點不到。
 - 程式碼簽章與公證的發佈流程（macOS notarize、Windows 簽章）還沒有自動化。
-- 截圖：Linux X11 已能截全螢幕（`CS_CaptureScreenPNG`）。Windows、macOS、Android 的 `core.ScreenCapturer` 仍未實作。找圖演算法在 `core/imagematch`，有截圖就能跑。不支援縮放與旋轉。
+- 截圖：Linux X11 已能截全螢幕（`CS_CaptureScreenPNG`）。Android 11 以上用無障礙服務的 `takeScreenshot`（`mobile.ScreenCapturer`，原始 RGBA 畫面，不經 PNG）。Windows、macOS 的 `core.ScreenCapturer` 仍未實作。找圖演算法在 `core/imagematch`，有截圖就能跑。不支援縮放與旋轉。
 - 錄製在 Linux 已接上（X11 `XRecord`，否則 evdev）。Windows 與 macOS 的全域滑鼠鉤子還沒做。事件轉腳本與回放已可用。
 - Wayland 下的座標與截圖：uinput 只能送出絕對座標，讀不到游標，也不能截圖。錄製改讀 evdev，座標是近似值。之後可走 xdg-desktop-portal 的 RemoteDesktop（輸入）與 ScreenCast（截圖）。
 - uinput 絕對座標與多螢幕：裝置範圍來自 `CLICK_SPIRIT_SCREEN` 或 `NewUinput`，尚未對應多螢幕原點與縮放。

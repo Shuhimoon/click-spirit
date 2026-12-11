@@ -165,9 +165,13 @@ func IsRunning() bool {
 	return e.Running()
 }
 
+// errNoDispatcher is returned by StartScript before the accessibility
+// service has connected.
+var errNoDispatcher = errors.New("請先在系統設定中啟用點擊精靈的無障礙服務")
+
 func ensureLocked() (*engine.Engine, error) {
 	if disp == nil {
-		return nil, errors.New("gesture dispatcher not set")
+		return nil, errNoDispatcher
 	}
 	if clicker == nil {
 		clicker = &dispatcherClicker{}
@@ -177,6 +181,7 @@ func ensureLocked() (*engine.Engine, error) {
 		eng = engine.New(clicker, nil)
 		eng.SetHook(forwardEvent)
 		eng.SetBubble(bubble)
+		eng.SetCapturer(frameCapturer{})
 	}
 	return eng, nil
 }
@@ -248,7 +253,7 @@ func (c *dispatcherClicker) Click(b core.Button, count, holdMs int) error {
 	x, y := c.x, c.y
 	c.mu.Unlock()
 	if d == nil {
-		return errors.New("gesture dispatcher not set")
+		return errNoDispatcher
 	}
 	if !d.Tap(x, y, holdMs, count) {
 		return errors.New("gesture dispatch failed")

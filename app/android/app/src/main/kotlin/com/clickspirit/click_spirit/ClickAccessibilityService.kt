@@ -2,32 +2,42 @@ package com.clickspirit.click_spirit
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.annotation.TargetApi
+import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
+import android.view.Display
 import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import com.clickspirit.mobile.ClickOverlay
 import com.clickspirit.mobile.GestureDispatcher
 import com.clickspirit.mobile.Mobile
+import com.clickspirit.mobile.ScreenCapturer
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.max
 
 /**
- * Performs taps for the gomobile [GestureDispatcher] binding and draws the
- * run-time click overlay for [ClickOverlay].
+ * Performs taps for the gomobile [GestureDispatcher] binding, draws the
+ * run-time click overlay for [ClickOverlay] and takes screenshots for image
+ * steps ([ScreenCapturer], Android 11+ takeScreenshot).
  *
  * gomobile maps Go `int` to Java `long`. [tap] and [showClick] are invoked
  * from the Go runner goroutine. Gesture dispatch and view work run on the
  * main thread, and these methods never wait on the main thread for drawing.
  */
-class ClickAccessibilityService : AccessibilityService(), GestureDispatcher, ClickOverlay {
+class ClickAccessibilityService : AccessibilityService(), GestureDispatcher, ClickOverlay, ScreenCapturer {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var overlay: ClickOverlayView? = null
     private val removeOverlay = Runnable { detachOverlay() }
@@ -38,6 +48,7 @@ class ClickAccessibilityService : AccessibilityService(), GestureDispatcher, Cli
         try {
             Mobile.setDispatcher(this)
             Mobile.setOverlay(this)
+            Mobile.setCapturer(this)
         } catch (t: Throwable) {
             Log.e(TAG, "setDispatcher failed", t)
         }
@@ -57,7 +68,11 @@ class ClickAccessibilityService : AccessibilityService(), GestureDispatcher, Cli
         if (instance === this) {
             instance = null
             try {
+                // Without the service there is nobody to tap or take screenshots.
+                Mobile.stop()
+                Mobile.setDispatcher(null)
                 Mobile.setOverlay(null)
+                Mobile.setCapturer(null)
             } catch (ignored: Throwable) {
             }
         }
@@ -305,9 +320,134 @@ class ClickAccessibilityService : AccessibilityService(), GestureDispatcher, Cli
         return ok.get()
     }
 
+    private var lastShotAt = 0L
+
+    /**
+     * Takes one screenshot of the default display (Android 11+) and calls
+     * [done] on the main thread with a software ARGB_8888 bitmap or an
+     * error message. Our own click overlay and bubble are hidden for the
+     * shot so they never end up in a template match. Main thread or any
+     * thread.
+     */
+    fun captureBitmap(done: (Bitmap?, String?) -> Unit) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            mainHandler.post { done(null, "截圖需要 Android 11 以上") }
+            return
+        }
+        mainHandler.post {
+            // The system refuses screenshots closer than ~333 ms apart.
+            val wait = max(0L, lastShotAt + SHOT_INTERVAL_MS - SystemClock.uptimeMillis())
+            val hidden = hideOwnWindows()
+            // Give the window manager a frame to apply the hidden views.
+            val delay = max(wait, if (hidden.isEmpty()) 0L else 60L)
+            mainHandler.postDelayed({
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) shoot(hidden, done)
+            }, delay)
+        }
+    }
+
+    private fun hideOwnWindows(): List<View> {
+        val views = mutableListOf<View>()
+        overlay?.let { if (it.visibility == View.VISIBLE) views.add(it) }
+        bubble?.let { if (it.attached && it.visibility == View.VISIBLE) views.add(it) }
+        views.forEach { it.visibility = View.INVISIBLE }
+        return views
+    }
+
+    @TargetApi(Build.VERSION_CODES.R)
+    private fun shoot(hidden: List<View>, done: (Bitmap?, String?) -> Unit) {
+        lastShotAt = SystemClock.uptimeMillis()
+        val restore = { hidden.forEach { it.visibility = View.VISIBLE } }
+        try {
+            takeScreenshot(
+                Display.DEFAULT_DISPLAY,
+                mainExecutor,
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: ScreenshotResult) {
+                        restore()
+                        val buffer = screenshot.hardwareBuffer
+                        val bitmap = try {
+                            val hw = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)
+                            val soft = hw?.copy(Bitmap.Config.ARGB_8888, false)
+                            hw?.recycle()
+                            soft
+                        } catch (t: Throwable) {
+                            Log.e(TAG, "screenshot copy failed", t)
+                            null
+                        } finally {
+                            buffer.close()
+                        }
+                        if (bitmap == null) done(null, "無法讀取截圖") else done(bitmap, null)
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        restore()
+                        done(null, screenshotError(errorCode))
+                    }
+                },
+            )
+        } catch (t: Throwable) {
+            restore()
+            Log.e(TAG, "takeScreenshot failed", t)
+            done(null, "截圖失敗：${t.message ?: t}")
+        }
+    }
+
+    private fun screenshotError(code: Int): String = when (code) {
+        ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS ->
+            "無障礙服務沒有截圖權限：請到系統設定把點擊精靈的無障礙服務關掉再打開"
+        ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT -> "截圖太頻繁，請稍後再試"
+        ERROR_TAKE_SCREENSHOT_SECURE_WINDOW -> "畫面上有受保護的視窗，系統不允許截圖"
+        else -> "截圖失敗（錯誤碼 $code）"
+    }
+
+    /**
+     * [ScreenCapturer] for the Go runner (image steps). Called on a Go
+     * goroutine; blocks until the screenshot is ready.
+     */
+    override fun captureRGBA(): ByteArray {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            throw IllegalStateException("captureRGBA called on the main thread")
+        }
+        val latch = CountDownLatch(1)
+        val shot = AtomicReference<Bitmap?>(null)
+        val error = AtomicReference<String?>(null)
+        captureBitmap { bitmap, err ->
+            shot.set(bitmap)
+            error.set(err)
+            latch.countDown()
+        }
+        if (!latch.await(CAPTURE_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+            throw Exception("截圖逾時")
+        }
+        val bitmap = shot.get() ?: throw Exception(error.get() ?: "截圖失敗")
+        try {
+            return frameBytes(bitmap)
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
     companion object {
         private const val TAG = "ClickSpiritA11y"
         private const val IDLE_REMOVE_MS = 3000L
+        private const val SHOT_INTERVAL_MS = 350L
+        private const val CAPTURE_TIMEOUT_MS = 5000L
+
+        /**
+         * Frame for Mobile.ScreenCapturer: width, height, row stride (big-endian
+         * uint32 each), then the RGBA pixels of an ARGB_8888 bitmap.
+         */
+        fun frameBytes(bitmap: Bitmap): ByteArray {
+            val stride = bitmap.rowBytes
+            val header = Mobile.FrameHeaderSize.toInt()
+            val buf = ByteBuffer.allocate(header + stride * bitmap.height).order(ByteOrder.BIG_ENDIAN)
+            buf.putInt(bitmap.width)
+            buf.putInt(bitmap.height)
+            buf.putInt(stride)
+            bitmap.copyPixelsToBuffer(buf)
+            return buf.array()
+        }
 
         @Volatile
         var instance: ClickAccessibilityService? = null
