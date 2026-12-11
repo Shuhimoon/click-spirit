@@ -1,6 +1,8 @@
 // Package imagematch finds a grayscale template inside a screen image.
 // Matching is zero-mean normalized cross-correlation (ZNCC). It tolerates a
-// brightness and contrast shift. It does not tolerate scale or rotation.
+// brightness and contrast shift. FindBestScaled also tries a few template
+// sizes (0.67x to 1.5x) when the saved size is not found. Rotation is not
+// handled.
 package imagematch
 
 import (

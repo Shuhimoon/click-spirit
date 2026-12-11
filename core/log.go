@@ -3,6 +3,8 @@ package core
 import (
 	"log/slog"
 	"sync/atomic"
+
+	"github.com/click-spirit/click-spirit/core/imagematch"
 )
 
 // logBase replaces slog.Default for this module's packages when set.
@@ -13,6 +15,7 @@ var logBase atomic.Pointer[slog.Logger]
 // enables slog.LevelDebug.
 func SetLogger(l *slog.Logger) {
 	logBase.Store(l)
+	imagematch.SetLogger(l)
 }
 
 // Logger returns the shared logger tagged with component, for example

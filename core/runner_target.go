@@ -135,13 +135,14 @@ func (f flight) locateImage(ctx context.Context, t Target, templ *imagematch.Gra
 		}
 		screen := imagematch.FromImage(img)
 		region := imageRegion(screen, t.Region)
-		best, err := imagematch.FindBest(screen, templ, region)
+		best, err := imagematch.FindBestScaled(screen, templ, region, threshold, nil)
 		if err != nil {
 			return 0, 0, false, err
 		}
+		runLog().Debug("image search", "score", best.Score, "scale", best.Scale, "threshold", threshold, "x", best.X, "y", best.Y)
 		if best.Score >= threshold {
-			x := best.X + templ.W/2 + t.OffsetX
-			y := best.Y + templ.H/2 + t.OffsetY
+			x := best.X + best.W/2 + t.OffsetX
+			y := best.Y + best.H/2 + t.OffsetY
 			if x < 0 {
 				x = 0
 			}

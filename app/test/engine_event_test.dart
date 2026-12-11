@@ -41,6 +41,12 @@ void main() {
     expect(hit.y, 34);
     expect(hit.describe(), '找到 (12, 34)，分數 0.950');
 
+    // Older engines send no scale; a scale of 1 is not mentioned.
+    expect(hit.scale, 1.0);
+    final scaled = MatchHit.parse('{"found":true,"x":5,"y":6,"score":0.93,"scale":1.25,"error":""}');
+    expect(scaled.scale, 1.25);
+    expect(scaled.describe(), '找到 (5, 6)，分數 0.930，按鈕大小是模板的 1.25 倍');
+
     final miss = MatchHit.parse('{"found":false,"x":0,"y":0,"score":0.2,"error":""}');
     expect(miss.describe(), contains('未找到'));
 

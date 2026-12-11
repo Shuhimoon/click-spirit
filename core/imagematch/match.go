@@ -23,6 +23,9 @@ type Hit struct {
 	X     int     `json:"x"`
 	Y     int     `json:"y"`
 	Score float64 `json:"score"`
+	// Scale is the template size that matched best: 1 is the saved size,
+	// 1.25 means the button looks 25% bigger on this screen.
+	Scale float64 `json:"scale"`
 	Error string  `json:"error"`
 }
 
@@ -45,11 +48,12 @@ func MatchImages(screen, template image.Image, threshold float64) Hit {
 	}
 	sg := FromImage(screen)
 	tg := FromImage(template)
-	best, err := FindBest(sg, tg, image.Rectangle{})
+	best, err := FindBestScaled(sg, tg, image.Rectangle{}, threshold, nil)
 	if err != nil {
+		logger().Warn("match failed", "err", err)
 		return Hit{Error: err.Error()}
 	}
-	return hitFrom(best, tg, threshold)
+	return hitFrom(best, threshold)
 }
 
 // MatchPNG decodes both PNG blobs and searches.
@@ -65,17 +69,17 @@ func MatchPNG(screenPNG, templatePNG []byte, threshold float64) Hit {
 	return MatchImages(screen, templ, threshold)
 }
 
-func hitFrom(best Result, templ *Gray, threshold float64) Hit {
+func hitFrom(best ScaledResult, threshold float64) Hit {
 	if threshold <= 0 {
 		threshold = DefaultThreshold
 	}
-	h := Hit{Score: best.Score}
-	if best.Score < threshold || templ == nil {
+	h := Hit{Score: best.Score, Scale: best.Scale}
+	if best.Score < threshold {
 		return h
 	}
 	h.Found = true
-	h.X = best.X + templ.W/2
-	h.Y = best.Y + templ.H/2
+	h.X = best.X + best.W/2
+	h.Y = best.Y + best.H/2
 	if h.X < 0 {
 		h.X = 0
 	}
@@ -97,7 +101,22 @@ func FindBest(screen, templ *Gray, region image.Rectangle) (Result, error) {
 	if region.Dx() < templ.W || region.Dy() < templ.H {
 		return Result{}, errors.New("template does not fit in the search region")
 	}
-	return findBest(screen, templ, region, 0)
+	return findBest(screen, templ, region, 0, true)
+}
+
+// findBestQuick is FindBest without the full-resolution fallbacks. When the
+// coarse search finds nothing promising it returns that weak result instead
+// of scanning every pixel. FindBestScaled uses it for the extra sizes, so a
+// template that is not on screen costs little more than one full scan.
+func findBestQuick(screen, templ *Gray, region image.Rectangle) (Result, error) {
+	if err := checkPair(screen, templ); err != nil {
+		return Result{}, err
+	}
+	region = normalizeRegion(screen, region)
+	if region.Dx() < templ.W || region.Dy() < templ.H {
+		return Result{}, errors.New("template does not fit in the search region")
+	}
+	return findBest(screen, templ, region, 0, false)
 }
 
 // FindAll returns placements whose score is at least threshold, after
@@ -121,7 +140,7 @@ func FindAll(screen, templ *Gray, region image.Rectangle, threshold float64) ([]
 	return suppress(cands, templ), nil
 }
 
-func findBest(screen, templ *Gray, region image.Rectangle, depth int) (Result, error) {
+func findBest(screen, templ *Gray, region image.Rectangle, depth int, exhaustive bool) (Result, error) {
 	area := int64(region.Dx()) * int64(region.Dy()) * int64(templ.W) * int64(templ.H)
 	usePyramid := depth < 2 && templ.W >= 16 && templ.H >= 16 && screen.W >= 48 && screen.H >= 48 && area > 4_000_000
 	if !usePyramid {
@@ -132,12 +151,21 @@ func findBest(screen, templ *Gray, region image.Rectangle, depth int) (Result, e
 	if t2.W < 8 || t2.H < 8 || s2.W < t2.W || s2.H < t2.H {
 		return scanBest(screen, templ, region)
 	}
-	coarseRegion := image.Rect(region.Min.X/2, region.Min.Y/2, (region.Max.X+1)/2, (region.Max.Y+1)/2)
-	coarse, err := findBest(s2, t2, coarseRegion, depth+1)
+	// Halving rounds the image size down, so an odd side would put the
+	// rounded-up region one pixel past the end of the smaller image.
+	coarseRegion := image.Rect(region.Min.X/2, region.Min.Y/2, (region.Max.X+1)/2, (region.Max.Y+1)/2).
+		Intersect(image.Rect(0, 0, s2.W, s2.H))
+	if coarseRegion.Dx() < t2.W || coarseRegion.Dy() < t2.H {
+		return scanBest(screen, templ, region)
+	}
+	coarse, err := findBest(s2, t2, coarseRegion, depth+1, exhaustive)
 	if err != nil {
 		return scanBest(screen, templ, region)
 	}
 	if coarse.Score < 0.5 {
+		if !exhaustive {
+			return Result{X: coarse.X * 2, Y: coarse.Y * 2, Score: coarse.Score}, nil
+		}
 		return scanBest(screen, templ, region)
 	}
 	const margin = 16
@@ -156,7 +184,7 @@ func findBest(screen, templ *Gray, region image.Rectangle, depth int) (Result, e
 	}
 	// The coarse peak can sit on the wrong object. If refinement is clearly
 	// worse than a full-resolution search would be, pay for the full scan.
-	if best.Score+0.02 < coarse.Score {
+	if exhaustive && best.Score+0.02 < coarse.Score {
 		return scanBest(screen, templ, region)
 	}
 	return best, nil
