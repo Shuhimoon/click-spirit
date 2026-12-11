@@ -11,10 +11,10 @@ import (
 
 // ErrStopped is returned when a run is canceled with Stop or a parent context.
 // The error also wraps the context error (context.Canceled or DeadlineExceeded).
-var ErrStopped = errors.New("stopped")
+var ErrStopped = errors.New("已停止")
 
 // ErrAlreadyRunning is returned when Start or Run is called while a run is active.
-var ErrAlreadyRunning = errors.New("already running")
+var ErrAlreadyRunning = errors.New("已經有腳本在執行")
 
 // EventKind identifies a runner progress event.
 type EventKind string
@@ -40,11 +40,11 @@ const (
 )
 
 // ErrNoCapturer is returned when an image step runs without a ScreenCapturer.
-var ErrNoCapturer = errors.New("image step requires a screen capturer")
+var ErrNoCapturer = errors.New("找圖需要截圖，但這個平台不能截圖（目前只有 Linux X11 與 Android 可以）")
 
 // ErrImageNotFound is returned when an image step misses and the step is set
 // to stop, or when a wait times out.
-var ErrImageNotFound = errors.New("image template not found")
+var ErrImageNotFound = errors.New("在畫面上找不到模板圖片")
 
 // Event is one progress notification.
 // StepIndex is -1 when the event is not tied to a step.
@@ -223,7 +223,7 @@ func (r *Runner) begin(cancel context.CancelFunc) (flight, error) {
 		return flight{}, ErrAlreadyRunning
 	}
 	if r.Clicker == nil {
-		return flight{}, errors.New("nil clicker")
+		return flight{}, errors.New("沒有可以點擊的後端")
 	}
 	f := flight{
 		clicker:  r.Clicker,
@@ -260,7 +260,7 @@ func (r *Runner) finish(st *runState, err error) {
 
 func normalizeScript(script *Script) (*Script, error) {
 	if script == nil {
-		return nil, errors.New("nil script")
+		return nil, errors.New("腳本是空的")
 	}
 	if err := script.Validate(); err != nil {
 		return nil, err
@@ -271,7 +271,17 @@ func normalizeScript(script *Script) (*Script, error) {
 }
 
 func (r *Runner) loop(ctx context.Context, s *Script, f flight) error {
-	templates, err := prepareTemplates(s.Steps)
+	if f.capturer == nil {
+		for i, st := range s.Steps {
+			if st.target().KindOrPoint() == TargetImage {
+				err := fmt.Errorf("第 %d 步：%w", i+1, ErrNoCapturer)
+				runLog().Warn("image step without a screen capturer", "step", i)
+				f.emit(Event{Kind: EventError, Loop: 0, StepIndex: i, Step: st, Err: err})
+				return err
+			}
+		}
+	}
+	templates, err := prepareTemplates(s.Steps, s.BaseDir)
 	if err != nil {
 		runLog().Warn("image templates rejected", "err", err)
 		f.emit(Event{Kind: EventError, Loop: 0, StepIndex: -1, Err: err})
@@ -309,9 +319,17 @@ func (r *Runner) loop(ctx context.Context, s *Script, f flight) error {
 					if isContextErr(locErr) {
 						return f.endWait(ctx, locErr, loop, i, step)
 					}
-					wrapped := fmt.Errorf("step %d: %w", i, locErr)
+					wrapped := fmt.Errorf("第 %d 步：%w", i+1, locErr)
+					runLog().Warn("step failed", "step", i, "err", locErr)
 					f.emit(Event{Kind: EventError, Loop: loop, StepIndex: i, Repetition: rep, Step: step, Err: wrapped})
 					return wrapped
+				}
+				// The search can take a while (an Android screenshot alone is
+				// about 0.35 s). A stop that came in meanwhile wins over the
+				// click that the search found.
+				if err := ctx.Err(); err != nil {
+					runLog().Info("stop arrived during target search; not clicking", "step", i)
+					return f.halt(ctx, loop)
 				}
 				shown := step
 				if !skip {
@@ -342,6 +360,10 @@ func (r *Runner) loop(ctx context.Context, s *Script, f flight) error {
 					}
 					runLog().Debug("clicked", "loop", loop, "step", i, "rep", rep, "x", x, "y", y, "button", step.Button)
 					f.emit(Event{Kind: EventClick, Loop: loop, StepIndex: i, Repetition: rep, Repeats: reps, Step: shown})
+					if ctx.Err() != nil {
+						runLog().Info("stop arrived during click", "step", i)
+						return f.halt(ctx, loop)
+					}
 				}
 				if err := f.wait(ctx, stepGap(s, step)); err != nil {
 					return f.endWait(ctx, err, loop, i, step)
@@ -354,6 +376,9 @@ func (r *Runner) loop(ctx context.Context, s *Script, f flight) error {
 				return f.endWait(ctx, err, loop, -1, Step{})
 			}
 		}
+	}
+	if ctx.Err() != nil {
+		return f.halt(ctx, s.Repeat)
 	}
 	runLog().Info("run finished", "name", s.Name)
 	f.emit(Event{Kind: EventFinished, Loop: 0, StepIndex: -1})

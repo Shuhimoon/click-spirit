@@ -3,65 +3,101 @@ package core
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"image"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/click-spirit/click-spirit/core/imagematch"
 )
 
-func prepareTemplates(steps []Step) ([]*imagematch.Gray, error) {
+// prepareTemplates loads every image step's template before the first click,
+// so a bad file stops the run before anything is clicked. Relative paths are
+// read from baseDir (the script's folder) when it is set.
+func prepareTemplates(steps []Step, baseDir string) ([]*imagematch.Gray, error) {
 	out := make([]*imagematch.Gray, len(steps))
 	for i, step := range steps {
 		if step.target().KindOrPoint() != TargetImage {
 			continue
 		}
-		g, err := loadTemplate(step.target())
+		g, err := loadTemplate(step.target(), baseDir)
 		if err != nil {
-			return nil, fmt.Errorf("step %d: %w", i, err)
+			return nil, fmt.Errorf("第 %d 步：%w", i+1, err)
 		}
+		runLog().Debug("template loaded", "step", i, "w", g.W, "h", g.H)
 		out[i] = g
 	}
 	return out, nil
 }
 
-func loadTemplate(t Target) (*imagematch.Gray, error) {
-	img, err := decodeTemplate(t)
+// CheckTemplates opens and decodes every image step's template, the same way
+// a run does, and returns the first problem in Chinese with its step number.
+// Validate only checks the fields; this also reads the files.
+func (s *Script) CheckTemplates() error {
+	if s == nil {
+		return errors.New("腳本是空的")
+	}
+	_, err := prepareTemplates(s.Steps, s.BaseDir)
+	if err != nil {
+		scriptLog().Warn("template check failed", "err", err)
+		return err
+	}
+	scriptLog().Debug("templates checked", "steps", len(s.Steps))
+	return nil
+}
+
+func loadTemplate(t Target, baseDir string) (*imagematch.Gray, error) {
+	img, err := decodeTemplate(t, baseDir)
 	if err != nil {
 		return nil, err
 	}
 	g := imagematch.FromImage(img)
 	if g.W <= 0 || g.H <= 0 {
-		return nil, fmt.Errorf("empty template")
+		return nil, errors.New("模板圖片是空的")
 	}
 	return g, nil
 }
 
-func decodeTemplate(t Target) (image.Image, error) {
+// templatePath resolves a relative template path against baseDir.
+func templatePath(p, baseDir string) string {
+	if p == "" || filepath.IsAbs(p) || baseDir == "" {
+		return p
+	}
+	return filepath.Join(baseDir, p)
+}
+
+func decodeTemplate(t Target, baseDir string) (image.Image, error) {
 	if t.TemplateB64 != "" {
 		raw, err := decodeBase64Image(t.TemplateB64)
 		if err != nil {
-			return nil, fmt.Errorf("template_b64: %w", err)
+			return nil, fmt.Errorf("template_b64 不是正確的 base64：%w", err)
 		}
 		img, err := imagematch.DecodePNG(raw)
 		if err != nil {
-			return nil, fmt.Errorf("template png: %w", err)
+			return nil, fmt.Errorf("template_b64 的模板圖片：%w", err)
 		}
 		return img, nil
 	}
 	if t.Template == "" {
-		return nil, fmt.Errorf("image target needs template or template_b64")
+		return nil, errors.New("找圖步驟需要 template 或 template_b64")
 	}
-	f, err := os.Open(t.Template)
+	path := templatePath(t.Template, baseDir)
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		runLog().Warn("template file missing", "path", path)
+		return nil, fmt.Errorf("找不到模板檔 %s", path)
+	}
 	if err != nil {
-		return nil, err
+		runLog().Warn("template file unreadable", "path", path, "err", err)
+		return nil, fmt.Errorf("打不開模板檔 %s：%w", path, err)
 	}
 	defer f.Close()
 	img, err := imagematch.DecodePNGFrom(f)
 	if err != nil {
-		return nil, fmt.Errorf("template png: %w", err)
+		return nil, fmt.Errorf("模板檔 %s：%w", path, err)
 	}
 	return img, nil
 }
@@ -97,7 +133,7 @@ func (f flight) locate(ctx context.Context, step Step, templ *imagematch.Gray) (
 	case TargetImage:
 		return f.locateImage(ctx, t, templ)
 	default:
-		return 0, 0, false, fmt.Errorf("unknown target kind %q", t.Kind)
+		return 0, 0, false, fmt.Errorf("不認得的目標種類 %q", t.Kind)
 	}
 }
 
@@ -113,7 +149,7 @@ func (f flight) locateImage(ctx context.Context, t Target, templ *imagematch.Gra
 		return 0, 0, false, ErrNoCapturer
 	}
 	if templ == nil {
-		return 0, 0, false, fmt.Errorf("missing template")
+		return 0, 0, false, errors.New("模板圖片沒有載入")
 	}
 	mode := t.NotFoundOrSkip()
 	threshold := t.EffectiveThreshold()
@@ -135,9 +171,20 @@ func (f flight) locateImage(ctx context.Context, t Target, templ *imagematch.Gra
 		}
 		screen := imagematch.FromImage(img)
 		region := imageRegion(screen, t.Region)
-		best, err := imagematch.FindBestScaled(screen, templ, region, threshold, nil)
-		if err != nil {
-			return 0, 0, false, err
+		var best imagematch.ScaledResult
+		if region.Empty() {
+			// An empty region would mean "whole screen" to imagematch. The
+			// user asked for a place that is not on this screen: a miss.
+			runLog().Warn("search region is outside the screen", "region", t.Region, "screen_w", screen.W, "screen_h", screen.H)
+			best.Score = -1
+		} else {
+			best, err = imagematch.FindBestScaledContext(ctx, screen, templ, region, threshold, nil)
+			if err != nil {
+				if isContextErr(err) {
+					runLog().Info("image search cancelled")
+				}
+				return 0, 0, false, err
+			}
 		}
 		runLog().Debug("image search", "score", best.Score, "scale", best.Scale, "threshold", threshold, "x", best.X, "y", best.Y)
 		if best.Score >= threshold {
@@ -164,7 +211,7 @@ func (f flight) locateImage(ctx context.Context, t Target, templ *imagematch.Gra
 				return 0, 0, false, err
 			}
 		default:
-			return 0, 0, false, fmt.Errorf("invalid on_not_found %q", mode)
+			return 0, 0, false, fmt.Errorf("on_not_found 只能是 skip、wait 或 stop，現在是 %q", mode)
 		}
 	}
 }

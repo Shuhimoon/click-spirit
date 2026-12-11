@@ -284,9 +284,9 @@ func TestHugeTemplateIsRefused(t *testing.T) {
 		X: 1, Y: 1, Button: ButtonLeft,
 		Target: &Target{Kind: TargetImage, TemplateB64: base64.StdEncoding.EncodeToString(buf.Bytes())},
 	}}}
-	runner := &Runner{Clicker: &recorder{}, Capturer: nil, Sleep: func(context.Context, time.Duration) error { return nil }}
+	runner := &Runner{Clicker: &recorder{}, Capturer: stillCap{img: image.NewRGBA(image.Rect(0, 0, 10, 10))}, Sleep: func(context.Context, time.Duration) error { return nil }}
 	err := runner.Run(context.Background(), s)
-	if err == nil || !strings.Contains(err.Error(), "too large") {
+	if err == nil || !strings.Contains(err.Error(), "太大") {
 		t.Fatalf("err = %v, want a too large error", err)
 	}
 }

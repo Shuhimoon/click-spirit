@@ -43,7 +43,7 @@ func TestValidate(t *testing.T) {
 			s.Steps[0].Target = &Target{Kind: TargetCircle, CX: -1, CY: 0, R: 1}
 		}, wantErr: true},
 		{name: "image", mutate: func(s *Script) {
-			s.Steps[0].Target = &Target{Kind: TargetImage, Template: "a.png", Threshold: 0.5, OnNotFound: OnNotFoundWait}
+			s.Steps[0].Target = &Target{Kind: TargetImage, Template: "a.png", Threshold: 0.5, OnNotFound: OnNotFoundWait, TimeoutMs: 5000}
 		}, wantErr: false},
 		{name: "image missing template", mutate: func(s *Script) {
 			s.Steps[0].Target = &Target{Kind: TargetImage}
@@ -135,6 +135,10 @@ func TestJSONRoundTripAndSaveLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if want, _ := filepath.Abs(filepath.Dir(path)); loaded.BaseDir != want {
+		t.Fatalf("BaseDir = %q, want the script folder %q", loaded.BaseDir, want)
+	}
+	loaded.BaseDir = ""
 	if !reflect.DeepEqual(in, loaded) {
 		t.Fatalf("save/load\n got %#v\nwant %#v", loaded, in)
 	}

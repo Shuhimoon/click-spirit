@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -136,7 +135,8 @@ var (
 func newUinput() (core.Clicker, error) {
 	s := strings.TrimSpace(os.Getenv("CLICK_SPIRIT_SCREEN"))
 	if s == "" {
-		return nil, errors.New("uinput: set CLICK_SPIRIT_SCREEN=WxH (Wayland cannot report the screen size)")
+		platformLog().Warn("uinput needs CLICK_SPIRIT_SCREEN")
+		return nil, errors.New("uinput 不知道螢幕大小（Wayland 不提供）：請設定 CLICK_SPIRIT_SCREEN=寬x高，例如 CLICK_SPIRIT_SCREEN=1920x1080")
 	}
 	w, h, err := parseScreenSize(s)
 	if err != nil {
@@ -147,18 +147,9 @@ func newUinput() (core.Clicker, error) {
 
 // parseScreenSize parses WxH. Width and height must be positive.
 func parseScreenSize(s string) (int, int, error) {
-	s = strings.TrimSpace(s)
-	parts := strings.Split(s, "x")
-	if len(parts) != 2 {
-		parts = strings.Split(s, "X")
-	}
-	if len(parts) != 2 {
-		return 0, 0, fmt.Errorf("CLICK_SPIRIT_SCREEN must be WxH, got %q", s)
-	}
-	w, errW := strconv.Atoi(strings.TrimSpace(parts[0]))
-	h, errH := strconv.Atoi(strings.TrimSpace(parts[1]))
-	if errW != nil || errH != nil || w <= 0 || h <= 0 {
-		return 0, 0, fmt.Errorf("CLICK_SPIRIT_SCREEN must be positive WxH, got %q", s)
+	w, h, err := core.ParseScreenSize(s)
+	if err != nil {
+		return 0, 0, fmt.Errorf("CLICK_SPIRIT_SCREEN：%w", err)
 	}
 	return w, h, nil
 }
@@ -167,11 +158,12 @@ func parseScreenSize(s string) (int, int, error) {
 // The device is destroyed by Close.
 func NewUinput(width, height int) (core.Clicker, error) {
 	if width <= 0 || height <= 0 {
-		return nil, fmt.Errorf("uinput screen size must be positive, got %dx%d", width, height)
+		return nil, fmt.Errorf("uinput 的螢幕寬高都要大於 0，現在是 %dx%d", width, height)
 	}
 	fd, err := unix.Open(uinputPath, unix.O_WRONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return nil, fmt.Errorf("open %s: %w (add the user to the input group or install udev rule KERNEL==\"uinput\", GROUP=\"input\", MODE=\"0660\")", uinputPath, err)
+		platformLog().Warn("cannot open uinput", "path", uinputPath, "err", err)
+		return nil, fmt.Errorf("打不開 %s：%w（請把使用者加入 input 群組，或加上 udev 規則 KERNEL==\"uinput\", GROUP=\"input\", MODE=\"0660\"）", uinputPath, err)
 	}
 	u := &uinputClicker{fd: fd, width: width, height: height}
 	if err := u.configure(); err != nil {

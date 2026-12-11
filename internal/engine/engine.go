@@ -17,7 +17,7 @@ import (
 )
 
 // ErrCaptureUnsupported is returned when the clicker cannot capture the screen.
-var ErrCaptureUnsupported = errors.New("screen capture is not supported")
+var ErrCaptureUnsupported = errors.New("這個平台不能截圖（目前只有 Linux X11 與 Android 可以）")
 
 const defaultQueue = 256
 
