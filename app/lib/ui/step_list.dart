@@ -145,7 +145,7 @@ class StepList extends StatelessWidget {
       builder: (context, constraints) {
         final compact = constraints.maxWidth < kCompactStepListWidth;
         return ReorderableListView.builder(
-          padding: const EdgeInsets.fromLTRB(10, 4, 10, 12),
+          padding: EdgeInsets.fromLTRB(compact ? 2 : 10, 4, compact ? 2 : 10, 12),
           itemCount: rows.length,
           onReorderItem: onReorder,
           buildDefaultDragHandles: false,

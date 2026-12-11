@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
-import 'dart:ui';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart' hide Step;
@@ -13,7 +12,12 @@ import '../model/app_settings.dart';
 import '../model/script.dart';
 import '../model/script_library.dart';
 import 'glass.dart';
+import 'home/action_bar.dart';
+import 'home/status_pill.dart';
+import 'library_page.dart';
+import 'log_sheet.dart';
 import 'markers.dart';
+import 'settings_page.dart';
 import 'step_dialog.dart';
 import 'step_list.dart';
 import 'theme.dart';
@@ -717,59 +721,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final dark = ClickSpiritColors.isDark(context);
-    final barColor = dark ? Colors.black.withValues(alpha: 0.28) : Colors.white.withValues(alpha: 0.46);
-    final hairline = dark ? Colors.white.withValues(alpha: 0.10) : Colors.black.withValues(alpha: 0.06);
+    final wide = MediaQuery.sizeOf(context).width >= 700;
     return GlassBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
-        extendBodyBehindAppBar: true,
-        appBar: PreferredSize(
-          preferredSize: const Size.fromHeight(64),
-          child: ClipRect(
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: barColor,
-                  border: Border(bottom: BorderSide(color: hairline)),
-                ),
-                child: AppBar(
-                  forceMaterialTransparency: true,
-                  title: const Text('點擊精靈'),
-                  actions: [
-                    IconButton(
-                      tooltip: '開啟',
-                      onPressed: _open,
-                      icon: const Icon(Icons.folder_open_outlined),
-                    ),
-                    IconButton(
-                      tooltip: '儲存',
-                      onPressed: _save,
-                      icon: const Icon(Icons.save_outlined),
-                    ),
-                    IconButton(
-                      tooltip: '新增步驟',
-                      onPressed: _running ? null : _add,
-                      icon: const Icon(Icons.add),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
+        appBar: wide ? _wideAppBar() : _phoneAppBar(),
         body: LayoutBuilder(
           builder: (context, constraints) {
-            final wide = constraints.maxWidth >= 700;
-            final pad = wide ? 24.0 : 20.0;
-            // extendBodyBehindAppBar already includes the bar in padding.top.
-            final top = MediaQuery.paddingOf(context).top + 12;
+            final pad = wide ? 24.0 : 16.0;
+            final bottom = MediaQuery.paddingOf(context).bottom + (wide ? 16 : 12);
             return Padding(
-              padding: EdgeInsets.fromLTRB(pad, top, pad, 16),
+              padding: EdgeInsets.fromLTRB(pad, wide ? 12 : 4, pad, bottom),
               child: Stack(
                 children: [
-                  Positioned.fill(child: wide ? _wideLayout() : _narrowLayout()),
+                  Positioned.fill(child: wide ? _wideLayout() : _phoneLayout()),
                   if (_countdown != null) Positioned.fill(child: _countdownCard(_countdown!)),
                 ],
               ),
@@ -777,6 +742,70 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           },
         ),
       ),
+    );
+  }
+
+  PreferredSizeWidget _wideAppBar() {
+    return AppBar(
+      forceMaterialTransparency: true,
+      title: const Text('點擊精靈'),
+      actions: [
+        IconButton(tooltip: '開啟', onPressed: _open, icon: const Icon(Icons.folder_open_rounded)),
+        IconButton(tooltip: '儲存', onPressed: _save, icon: const Icon(Icons.save_rounded)),
+        IconButton(
+          tooltip: '新增步驟',
+          onPressed: _running ? null : _add,
+          icon: const Icon(Icons.add_rounded),
+        ),
+        const SizedBox(width: 8),
+      ],
+    );
+  }
+
+  PreferredSizeWidget _phoneAppBar() {
+    final secondary = ClickSpiritColors.secondary(context);
+    Widget round(String tooltip, IconData icon, VoidCallback onPressed) {
+      return Padding(
+        padding: const EdgeInsets.only(left: 8),
+        child: IconButton.filledTonal(
+          tooltip: tooltip,
+          onPressed: onPressed,
+          style: IconButton.styleFrom(
+            backgroundColor: ClickSpiritColors.card(context).withValues(alpha: 0.9),
+            foregroundColor: ClickSpiritColors.accent,
+            fixedSize: const Size(46, 46),
+          ),
+          icon: Icon(icon),
+        ),
+      );
+    }
+
+    return AppBar(
+      forceMaterialTransparency: true,
+      toolbarHeight: 68,
+      titleSpacing: 20,
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: _name,
+            builder: (context, value, _) => Text(
+              value.text.isEmpty ? '未命名腳本' : value.text,
+              key: const Key('phone-script-name'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: secondary),
+            ),
+          ),
+          const Text('點擊精靈', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, letterSpacing: -0.4)),
+        ],
+      ),
+      actions: [
+        round('腳本庫', Icons.library_books_rounded, _openLibraryPage),
+        round('設定', Icons.tune_rounded, _openSettingsPage),
+        const SizedBox(width: 16),
+      ],
     );
   }
 
@@ -804,36 +833,207 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  Widget _narrowLayout() {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final headerMax = (constraints.maxHeight * 0.46).clamp(160.0, 300.0);
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SizedBox(
-              height: headerMax,
-              child: SingleChildScrollView(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _statusCard(),
-                    const SizedBox(height: 12),
-                    _settingsFields(),
-                    const SizedBox(height: 12),
-                    _controlBar(),
-                  ],
-                ),
+  /// Phones: status, the step list and a bottom bar with 開始 that never
+  /// scrolls away. Settings and 腳本庫 open as their own pages.
+  Widget _phoneLayout() {
+    final secondary = ClickSpiritColors.secondary(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        StatusPill(
+          status: _status,
+          color: _statusColor(),
+          a11y: _a11y,
+          showA11y: widget.enableAccessibility,
+          onOpenA11y: _openA11y,
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(6, 16, 6, 4),
+          child: Row(
+            children: [
+              Text(
+                '步驟',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: ClickSpiritColors.label(context)),
               ),
+              const SizedBox(width: 8),
+              _countBadge(),
+              const Spacer(),
+              if (_rows.length > 1) Text('長按可拖曳排序', style: TextStyle(fontSize: 12, color: secondary)),
+            ],
+          ),
+        ),
+        Expanded(
+          child: StepList(
+            rows: _rows,
+            selected: _selected,
+            activeIndex: _activeStep,
+            activeRepetition: _activeRepetition,
+            onSelect: (index) => setState(() => _selected = index),
+            onEdit: _edit,
+            onDelete: _delete,
+            onDuplicate: _duplicate,
+            onReorder: _reorder,
+            tapToEdit: !widget.enableCursorCapture,
+            footer: _addStepButton(),
+          ),
+        ),
+        const SizedBox(height: 8),
+        ActionBar(
+          running: _running,
+          recording: _recording,
+          busy: _recording || _screenRecording,
+          onStart: _start,
+          onStop: _stop,
+          onToggleRecord: _recording ? _stopRecording : _startRecording,
+          onMore: _openMore,
+        ),
+      ],
+    );
+  }
+
+  Widget _addStepButton() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: OutlinedButton.icon(
+        key: const Key('add-step'),
+        onPressed: _running ? null : _add,
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size.fromHeight(52),
+          shape: const StadiumBorder(),
+          side: BorderSide(color: ClickSpiritColors.accent.withValues(alpha: 0.45), width: 1.5),
+          foregroundColor: ClickSpiritColors.accent,
+        ),
+        icon: const Icon(Icons.add_rounded),
+        label: const Text('新增步驟', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+      ),
+    );
+  }
+
+  Widget _countBadge() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
+      decoration: BoxDecoration(
+        color: ClickSpiritColors.accent.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        '${_rows.length}',
+        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, height: 1.2, color: ClickSpiritColors.accent),
+      ),
+    );
+  }
+
+  ScriptSettingsFields _fields({List<Widget> extra = const []}) {
+    return ScriptSettingsFields(
+      name: _name,
+      repeat: _repeat,
+      defaultInterval: _defaultInterval,
+      loopInterval: _loopInterval,
+      startDelay: _startDelay,
+      hotkey: _hotkey,
+      showHotkey: !widget.enableAccessibility,
+      extra: extra,
+    );
+  }
+
+  Future<void> _openSettingsPage() async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (context) => SettingsPage(
+        fields: _fields(),
+        showClicks: _showClicks,
+        hasOverlay: _hasOverlay,
+        onShowClicks: _setShowClicks,
+        showBubble: _settings.showBubble,
+        hasBubble: _hasBubble,
+        onShowBubble: _setShowBubble,
+        backend: _backend,
+        a11y: _a11y,
+        onOpenA11y: widget.enableAccessibility ? _openA11y : null,
+      ),
+    ));
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _openLibraryPage() async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (context) => LibraryPage(
+        library: _library,
+        defaultId: _settings.defaultScript,
+        canOpen: !_running,
+        onOpen: _openFromLibrary,
+        onSetDefault: _setDefault,
+        onDelete: _deleteFromLibrary,
+        onSaveCurrent: () async {
+          await _saveToLibrary(_current(), status: '已存入腳本庫：${_current().name}');
+        },
+        onOpenFile: _open,
+        onSaveFile: _save,
+      ),
+    ));
+  }
+
+  /// ⋯ on the phone bar: actions that are used less often.
+  Future<void> _openMore() async {
+    final busy = _running || _recording;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: ClickSpiritColors.card(context),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(ClickSpiritRadius.dialog)),
+      ),
+      builder: (context) {
+        Widget item(String value, IconData icon, String label, {bool enabled = true, Color? color}) {
+          final c = color ?? ClickSpiritColors.accent;
+          return ListTile(
+            key: Key('more-$value'),
+            enabled: enabled,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(ClickSpiritRadius.field)),
+            leading: CircleAvatar(
+              backgroundColor: c.withValues(alpha: 0.14),
+              child: Icon(icon, color: c),
             ),
-            const SizedBox(height: 12),
-            Expanded(child: _stepPanel()),
-            const SizedBox(height: 12),
-            _logPane(),
-          ],
+            title: Text(label, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+            onTap: () => Navigator.of(context).pop(value),
+          );
+        }
+
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                item(
+                  'video',
+                  _screenRecording ? Icons.stop_circle_rounded : Icons.videocam_rounded,
+                  _screenRecording ? '停止錄影' : '錄影轉腳本',
+                  enabled: _screenRecording || !busy,
+                  color: ClickSpiritColors.record,
+                ),
+                if (widget.enableCursorCapture)
+                  item('capture', Icons.my_location_rounded, '擷取座標', enabled: !_screenRecording && !busy),
+                if (!widget.enableAccessibility)
+                  item('emergency', Icons.front_hand_rounded, '緊急停止', color: ClickSpiritColors.danger),
+                item('log', Icons.receipt_long_rounded, '事件紀錄'),
+              ],
+            ),
+          ),
         );
       },
     );
+    if (!mounted) return;
+    switch (action) {
+      case 'video':
+        await (_screenRecording ? _stopVideo() : _startVideo());
+      case 'capture':
+        await _capture();
+      case 'emergency':
+        await _emergency();
+      case 'log':
+        await showLogSheet(context, _log);
+    }
   }
 
   /// Big glass countdown shown in the middle of the window during the start
@@ -903,7 +1103,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               ),
             ),
           ],
-          if (Platform.isLinux) ...[
+          if (_backend.contains('uinput')) ...[
             const SizedBox(height: 4),
             Text(
               'Wayland（uinput）需要輸入裝置權限：使用者需加入 input 群組，或設定 udev 規則 KERNEL=="uinput", GROUP="input", MODE="0660"。',
@@ -941,207 +1141,32 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Widget _settingsFields() {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final max = constraints.maxWidth;
-        final columns = max >= 460 ? 2 : 1;
-        const gap = 12.0;
-        final width = columns == 1 ? max : (max - gap) / 2;
-        Widget box(Widget child, {bool full = false}) {
-          return SizedBox(width: full || columns == 1 ? max : width, child: child);
-        }
-
-        return Wrap(
-          spacing: gap,
-          runSpacing: gap,
-          children: [
-            box(
-              GlassTextField(controller: _name, label: '腳本名稱'),
-              full: true,
-            ),
-            box(GlassTextField(
-              controller: _repeat,
-              label: '重複次數（0 代表無限）',
-              keyboardType: TextInputType.number,
-            )),
-            box(GlassTextField(
-              controller: _defaultInterval,
-              label: '預設間隔（毫秒）',
-              keyboardType: TextInputType.number,
-            )),
-            box(GlassTextField(
-              controller: _loopInterval,
-              label: '迴圈間隔（毫秒）',
-              keyboardType: TextInputType.number,
-            )),
-            box(GlassTextField(
-              fieldKey: const Key('start-delay'),
-              controller: _startDelay,
-              label: '幾秒後開始此腳本（0 = 立即）',
-              keyboardType: TextInputType.number,
-            )),
-            box(GlassTextField(controller: _hotkey, label: '緊急停止熱鍵')),
-            box(_showClicksTile(), full: true),
-            box(_bubbleTile(), full: true),
-            box(_libraryCard(), full: true),
-          ],
-        );
-      },
-    );
-  }
-
-  Widget _showClicksTile() {
-    final secondary = ClickSpiritColors.secondary(context);
-    final detail = _hasOverlay ? '執行時在每次點擊處顯示漣漪與步驟編號。浮層在所有視窗上方，不會擋住滑鼠或觸控。' : '此平台目前沒有系統浮層，點擊位置只顯示在本視窗的預覽中。';
-    return Row(
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '顯示點擊位置',
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
-                  height: 1.3,
-                  color: ClickSpiritColors.label(context),
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(detail, style: TextStyle(fontSize: 12, height: 1.35, color: secondary)),
-            ],
-          ),
-        ),
-        const SizedBox(width: 8),
-        Switch(
-          key: const Key('show-clicks-switch'),
+    return _fields(
+      extra: [
+        SwitchTile(
+          switchKey: const Key('show-clicks-switch'),
+          title: '顯示點擊位置',
+          detail: showClicksDetail(_hasOverlay),
           value: _showClicks,
           onChanged: _setShowClicks,
         ),
-      ],
-    );
-  }
-
-  Widget _bubbleTile() {
-    final secondary = ClickSpiritColors.secondary(context);
-    final detail = _hasBubble
-        ? '常駐在所有視窗上方、可拖曳的小圓點；點一下展開：開始錄製（再點停止並存成新腳本）、開始腳本（執行預設腳本）、停止腳本。腳本不會點到它，錄製也不會記錄它。'
-        : '此平台目前沒有小浮窗（Linux X11 與 Android 才有）。';
-    return Row(
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '顯示小浮窗',
-                style: TextStyle(
-                    fontSize: 15, fontWeight: FontWeight.w600, height: 1.3, color: ClickSpiritColors.label(context)),
-              ),
-              const SizedBox(height: 2),
-              Text(detail, style: TextStyle(fontSize: 12, height: 1.35, color: secondary)),
-            ],
-          ),
-        ),
-        const SizedBox(width: 8),
-        Switch(
-          key: const Key('show-bubble-switch'),
+        SwitchTile(
+          switchKey: const Key('show-bubble-switch'),
+          title: '顯示小浮窗',
+          detail: showBubbleDetail(_hasBubble),
           value: _hasBubble && _settings.showBubble,
           onChanged: _hasBubble ? _setShowBubble : null,
         ),
+        LibraryCard(
+          entries: _entries,
+          defaultId: _settings.defaultScript,
+          canOpen: !_running,
+          onSave: () => _saveToLibrary(_current(), status: '已存入腳本庫：${_current().name}'),
+          onOpen: _openFromLibrary,
+          onSetDefault: _setDefault,
+          onDelete: _deleteFromLibrary,
+        ),
       ],
-    );
-  }
-
-  /// 腳本庫: saved scripts with 開啟 / 設為預設 / 刪除.
-  Widget _libraryCard() {
-    final secondary = ClickSpiritColors.secondary(context);
-    final label = ClickSpiritColors.label(context);
-    return Container(
-      key: const Key('library-card'),
-      padding: const EdgeInsets.fromLTRB(12, 10, 8, 8),
-      decoration: BoxDecoration(
-        color: ClickSpiritColors.accent.withValues(alpha: 0.05),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text('腳本庫', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: label)),
-              ),
-              TextButton.icon(
-                key: const Key('library-save'),
-                onPressed: () => _saveToLibrary(_current(), status: '已存入腳本庫：${_current().name}'),
-                icon: const Icon(Icons.library_add_outlined, size: 18),
-                label: const Text('存入目前腳本'),
-              ),
-            ],
-          ),
-          if (_entries.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Text('還沒有腳本。錄製的腳本會自動存進來。', style: TextStyle(fontSize: 12, color: secondary)),
-            ),
-          for (final e in _entries) _libraryRow(e),
-        ],
-      ),
-    );
-  }
-
-  Widget _libraryRow(LibraryEntry e) {
-    final isDefault = e.id == _settings.defaultScript;
-    final secondary = ClickSpiritColors.secondary(context);
-    return Padding(
-      key: Key('library-row-${e.name}'),
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Row(
-        children: [
-          Icon(
-            isDefault ? Icons.star_rounded : Icons.description_outlined,
-            size: 18,
-            color: isDefault ? ClickSpiritColors.warning : secondary,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(e.name,
-                    overflow: TextOverflow.ellipsis,
-                    style:
-                        TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: ClickSpiritColors.label(context))),
-                Text(isDefault ? '${e.steps} 步 · 預設' : '${e.steps} 步',
-                    style: TextStyle(fontSize: 11, color: secondary)),
-              ],
-            ),
-          ),
-          IconButton(
-            key: Key('library-open-${e.name}'),
-            tooltip: '開啟',
-            visualDensity: VisualDensity.compact,
-            onPressed: _running ? null : () => _openFromLibrary(e),
-            icon: const Icon(Icons.edit_note_rounded, size: 20),
-          ),
-          IconButton(
-            key: Key('library-default-${e.name}'),
-            tooltip: isDefault ? '已是預設' : '設為預設',
-            visualDensity: VisualDensity.compact,
-            onPressed: isDefault ? null : () => _setDefault(e),
-            icon: Icon(isDefault ? Icons.star_rounded : Icons.star_outline_rounded, size: 20),
-          ),
-          IconButton(
-            key: Key('library-delete-${e.name}'),
-            tooltip: '刪除',
-            visualDensity: VisualDensity.compact,
-            onPressed: () => _deleteFromLibrary(e),
-            icon: const Icon(Icons.delete_outline_rounded, size: 20, color: ClickSpiritColors.danger),
-          ),
-        ],
-      ),
     );
   }
 
@@ -1241,18 +1266,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             variant: GlassButtonVariant.destructive,
           ),
           GlassButton(
-            onPressed: busy ? null : _startRecording,
-            icon: Icons.fiber_manual_record_rounded,
-            label: '開始錄製',
+            key: const Key('record-toggle'),
+            onPressed: _recording ? _stopRecording : (busy ? null : _startRecording),
+            icon: _recording ? Icons.stop_circle_rounded : Icons.fiber_manual_record_rounded,
+            label: _recording ? '停止錄製' : '開始錄製',
             variant: GlassButtonVariant.tinted,
-            color: ClickSpiritColors.danger,
-          ),
-          GlassButton(
-            onPressed: _recording ? _stopRecording : null,
-            icon: Icons.stop_circle_outlined,
-            label: '停止錄製',
-            variant: GlassButtonVariant.tinted,
-            color: ClickSpiritColors.danger,
+            color: ClickSpiritColors.record,
           ),
           GlassButton(
             key: const Key('video-record'),
@@ -1260,7 +1279,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             icon: _screenRecording ? Icons.stop_circle_outlined : Icons.videocam_outlined,
             label: _screenRecording ? '停止錄影' : '錄影轉腳本',
             variant: GlassButtonVariant.tinted,
-            color: ClickSpiritColors.danger,
+            color: ClickSpiritColors.record,
           ),
           if (widget.enableCursorCapture)
             GlassButton(
@@ -1385,23 +1404,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                       itemCount: _log.length,
                       itemBuilder: (context, index) {
                         final ev = _log[index];
-                        final text = ev.message.isEmpty ? ev.kind : '${ev.kind}  ${ev.message}';
                         return Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 1),
-                          child: Text(
-                            text,
-                            style: TextStyle(
-                              fontFamily: 'Noto Sans Mono CJK TC',
-                              fontFamilyFallback: const [
-                                'Noto Sans Mono',
-                                'DejaVu Sans Mono',
-                                'monospace',
-                              ],
-                              fontSize: 12,
-                              height: 1.35,
-                              color: ClickSpiritColors.secondary(context),
-                            ),
-                          ),
+                          child: Text(eventLine(ev), style: kLogTextStyle.copyWith(color: secondary)),
                         );
                       },
                     ),
